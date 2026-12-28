@@ -22,8 +22,6 @@ import {
   type OperatorKeyResolver,
   type PoppyEvent,
   type PoppyEventsResponse,
-  type PoppyHandoffState,
-  type PoppyResponder,
 } from "../../src/index.ts";
 
 export interface MerchantServerOptions {
@@ -47,8 +45,8 @@ interface StoredConversation {
   subject: string;
   events: PoppyEvent[];
   seenRequests: Map<string, string>;
-  responder: PoppyResponder;
-  handoff: PoppyHandoffState;
+  responder: string;
+  handoff: string;
   closed: boolean;
 }
 

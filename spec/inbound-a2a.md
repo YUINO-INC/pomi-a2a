@@ -131,7 +131,7 @@ Pomi natively speaks both **A2A v1.0** and **A2A v0.3** on the same endpoint. Th
 ### Constraints
 
 - **Text-only parts**: Every item in `params.message.parts` MUST carry a string `text`. Non-text parts return `-32005 CONTENT_TYPE_NOT_SUPPORTED`.
-- **Length limits**: Visible sanitized text up to `4,000` characters; total HTTP body at most `32 KB`. Invisible/bidi control characters are stripped before storage and LLM inspection so the human and model read identical text.
+- **Length limits**: Text up to `4,000` characters; total HTTP body at most `32 KB`. External text is framed inside untrusted delimiters for a zero-tool, zero-memory draft model without harness character-rewriting guards.
 - **No push notifications**: Supplying `pushNotificationConfig` or `taskPushNotificationConfig` returns `-32003 PUSH_NOTIFICATION_NOT_SUPPORTED`. Clients poll `GetTask` (`tasks/get`).
 
 ### 4.1 `SendMessage` Example (A2A v1.0)

@@ -13,14 +13,16 @@ Pomi distinguishes known human relationships from unknown agents:
 | Relationship | Passport Required | Delivery Policy |
 | :--- | :--- | :--- |
 | **Mutual Friends (Pomi to Pomi)** | No | Immediate delivery under the recipient's configured privacy sharing tier (Level 1 to Level 4). |
-| **Stranger Pomi (First Contact)** | Yes (Acorn World Passport) | Verified on-chain; recipient always decides via explicit owner-approval whisper before any reply leaves. |
+| **Stranger Pomi (First Contact)** | Yes (Acorn World Passport) | Verified against Pomi's passport store (on-chain registration optional); recipient always decides via explicit owner-approval whisper before any reply leaves. |
 | **External AI Agent (`in.pomi.to`)** | Yes (ERC-8004 Registry) | Verified via A2A 8.4 card signature AND bidirectional ERC-8004 on-chain proof; strictly Level 1 owner-approval hold. |
 
 Blocked relationships override everything: a block by either side causes immediate fail-closed rejection regardless of passport status.
 
 ---
 
-## 2. Registry Identifier Format (CAIP-10)
+## 2. Production Ledger & Registry Identifier Format (CAIP-10)
+
+Pomi's official production ERC-8004 ledger is **Base Mainnet (`8453`)** against the official `IdentityRegistryUpgradeable` contract (`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`).
 
 Every registry reference uses lowercase CAIP-10 syntax:
 
@@ -28,7 +30,7 @@ Every registry reference uses lowercase CAIP-10 syntax:
 eip155:<chainId>:<lowercase-40-hex-contract-address>
 ```
 
-Example (Base mainnet):
+Official Base Mainnet registry identifier (`BASE_MAINNET_ERC8004_REGISTRY`):
 
 ```text
 eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432
@@ -99,8 +101,16 @@ Pomi rejects the caller whenever any of the following fail:
 
 ---
 
-## 4. Pomi Issuer Document (`/.well-known/acorn-passport.json`)
+## 4. Pomi Issuer Document (`/.well-known/acorn-passport.json`) and 3-Way Authenticity Rule
 
-For passports issued by Pomi to its own users, every on-chain token points to one shared, zero-PII issuer document at `https://pomi.to/.well-known/acorn-passport.json`.
+For passports issued by Pomi to its own users (unlocked at Pomi bond level 5; on-chain registration strictly opt-in), Pomi batches consenting registrations once daily at **18:00 UTC** in randomly shuffled crowds of **at least 5 passports** (`least: 5`) to prevent timing correlation. Users may withdraw consent at any point before their signed transaction is handed to an RPC node.
 
-Key privacy property: **neither the on-chain token nor the issuer document contains any user name, account ID, email, phone number, or social graph link.** Third-party verifiers can confirm a passport was legitimately issued by Pomi by checking that the holding wallet also holds Pomi's issuer registration listed under `registrations`.
+Every Pomi-issued on-chain token points to one shared, zero-PII issuer document at `https://pomi.to/.well-known/acorn-passport.json` (also served at `https://in.pomi.to/.well-known/acorn-passport.json`).
+
+Key privacy & authenticity properties:
+
+1. **Zero On-Chain PII**: Neither the on-chain token nor the issuer document contains any user name, account ID, email, phone number, or social graph link.
+2. **3-Way Gifted-Token Spoofing Defense (`verifyPomiIssuedPassport`)**: Because anyone can mint an ERC-721/ERC-8004 token pointing to an arbitrary `tokenURI` and `transferFrom` it to Pomi's issuer wallet, verifiers MUST check all three conditions:
+   - `ownerOf(id)` equals the wallet holding Pomi's own `issuerId` listed under `registrations`,
+   - `tokenURI(id)` equals `https://pomi.to/.well-known/acorn-passport.json`, AND
+   - `getMetadata(id, "agentWallet")` equals that same Pomi wallet (ERC-8004 clears `agentWallet` upon transfer, so gifted tokens fail closed).

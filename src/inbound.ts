@@ -2,24 +2,25 @@
  * Inbound A2A v1.0 & v0.3 Agent Card signing (A2A 8.4 + RFC 8785 JCS),
  * single-use ES256 request JWT minting/verification, and JSON-RPC 2.0 client.
  * Wire-compatible with Pomi `server/src/a2a/inbound/{card,sender,wire}.ts`.
+ * Written in flat, interface-based Go style for straightforward Go portability.
  */
 import type { KeyObject } from "node:crypto";
 import { ERC8004_EXTENSION_URI, normalizeHttpsUrl, type Erc8004RegistrationRef } from "./erc8004.ts";
-import { canonicalizeJson, pruneEmptyValues } from "./jcs.ts";
+import { canonicalizeJson, pruneEmptyValues, type JsonObject } from "./jcs.ts";
 import {
   importPublicEcJwk,
   parseCompactJws,
   randomId,
   signCompactJws,
   signDetachedJws,
+  type ParsedJws,
   type PublishedEcJwk,
 } from "./jws.ts";
+import type { HttpFetch, JtiConsumer } from "./poppy.ts";
 
 export const INBOUND_MAX_TOKEN_LIFE_SECONDS = 300;
 export const INBOUND_MAX_CLOCK_SKEW_SECONDS = 60;
 export const INBOUND_MAX_TEXT_CHARS = 4_000;
-
-export type A2AProtocolVersion = "1.0" | "0.3";
 
 export interface AgentCardSignature {
   protected: string;
@@ -30,7 +31,26 @@ export interface AgentCardExtension {
   uri: string;
   description?: string;
   required?: boolean;
-  params?: Record<string, unknown>;
+  params?: JsonObject;
+}
+
+export interface AgentCardInterface {
+  url: string;
+  protocolBinding: string;
+  protocolVersion: string;
+}
+
+export interface AgentCardCapabilities {
+  streaming?: boolean;
+  pushNotifications?: boolean;
+  extensions?: AgentCardExtension[];
+}
+
+export interface AgentCardSkill {
+  id: string;
+  name: string;
+  description: string;
+  tags?: string[];
 }
 
 export interface ExternalAgentCard {
@@ -38,34 +58,43 @@ export interface ExternalAgentCard {
   description: string;
   version: string;
   url?: string;
-  supportedInterfaces?: Array<{
-    url: string;
-    protocolBinding: "JSONRPC" | "HTTP+JSON";
-    protocolVersion: string;
-  }>;
-  capabilities?: {
-    streaming?: boolean;
-    pushNotifications?: boolean;
-    extensions?: AgentCardExtension[];
-  };
+  supportedInterfaces?: AgentCardInterface[];
+  capabilities?: AgentCardCapabilities;
   defaultInputModes?: string[];
   defaultOutputModes?: string[];
-  skills?: Array<{
-    id: string;
-    name: string;
-    description: string;
-    tags?: string[];
-  }>;
+  skills?: AgentCardSkill[];
   signatures?: AgentCardSignature[];
-  [key: string]: unknown;
 }
 
 export interface SignedAgentCard extends ExternalAgentCard {
   signatures: AgentCardSignature[];
 }
 
-export interface VerifiedCardResult {
-  ok: true;
+export interface SignAgentCardInput {
+  privateKey: KeyObject;
+  kid: string;
+  jku: string;
+  allowInsecureLocalhost?: boolean;
+}
+
+export interface JwksResponseDocument {
+  keys: unknown[];
+}
+
+export interface JwksLoader {
+  (jku: string): Promise<JwksResponseDocument | null> | JwksResponseDocument | null;
+}
+
+export interface VerifySignedAgentCardInput {
+  card: unknown;
+  cardUrl: string;
+  resolveJwks: JwksLoader;
+  allowInsecureLocalhost?: boolean;
+}
+
+export interface CardVerificationResult {
+  ok: boolean;
+  code: string;
   cardUrl: string;
   name: string;
   jku: string;
@@ -73,65 +102,201 @@ export interface VerifiedCardResult {
   registrations: Erc8004RegistrationRef[];
 }
 
-export type CardVerificationResult =
-  | VerifiedCardResult
-  | { ok: false; code: "invalid_card" | "invalid_jku" | "host_mismatch" | "unknown_key" | "invalid_signature" };
-
-export interface VerifyRequestTokenResult {
-  ok: true;
-  issuer: string;
-  audience: string;
-  jti: string;
-  issuedAt: number;
-  expiresAt: number;
+export interface MintInboundTokenInput {
+  cardUrl: string;
+  targetUrl: string;
+  privateKey: KeyObject;
+  kid: string;
+  ttlSeconds?: number;
+  nowMs?: number;
+  jti?: string;
 }
 
-export type RequestTokenVerification =
-  | VerifyRequestTokenResult
-  | { ok: false; code: "unsigned" | "not_for_here" | "not_now" | "wrong_key" | "used" };
+export interface VerifyInboundTokenInput {
+  authorization: string | undefined;
+  targetUrl: string;
+  expectedIssuer: string;
+  keys: ReadonlyMap<string, KeyObject>;
+  consumeJti?: JtiConsumer;
+  nowMs?: number;
+}
+
+export interface RequestTokenVerification {
+  ok: boolean;
+  code?: string;
+  issuer?: string;
+  audience?: string;
+  jti?: string;
+  issuedAt?: number;
+  expiresAt?: number;
+}
+
+export interface InboundTaskStatus {
+  state: string;
+  timestamp: string;
+}
+
+export interface InboundTaskPart {
+  kind?: string;
+  text: string;
+}
+
+export interface InboundTaskArtifact {
+  artifactId: string;
+  parts: InboundTaskPart[];
+}
+
+export interface InboundTaskObject {
+  kind?: string;
+  id: string;
+  contextId: string;
+  status: InboundTaskStatus;
+  artifacts?: InboundTaskArtifact[];
+}
+
+export interface InboundSendResultPayload {
+  task?: InboundTaskObject;
+  kind?: string;
+  id?: string;
+  contextId?: string;
+  status?: InboundTaskStatus;
+  artifacts?: InboundTaskArtifact[];
+}
+
+export interface JsonRpcErrorObject {
+  code: number;
+  message: string;
+  data?: unknown;
+}
+
+export interface JsonRpcSendResponse {
+  jsonrpc: string;
+  id: string | number | null;
+  result?: InboundSendResultPayload;
+  error?: JsonRpcErrorObject;
+}
+
+export interface JsonRpcTaskResponse {
+  jsonrpc: string;
+  id: string | number | null;
+  result?: InboundTaskObject;
+  error?: JsonRpcErrorObject;
+}
+
+export interface InboundSendHttpResult {
+  status: number;
+  body: JsonRpcSendResponse;
+}
+
+export interface InboundTaskHttpResult {
+  status: number;
+  body: JsonRpcTaskResponse;
+}
+
+export interface InboundClientOptions {
+  cardUrl: string;
+  privateKey: KeyObject;
+  kid: string;
+  version?: string;
+  fetchFn?: HttpFetch;
+}
+
+export interface InboundSendMessageInput {
+  targetUrl: string;
+  text: string;
+  messageId?: string;
+  taskId?: string;
+  contextId?: string;
+  tenant?: string;
+  requestId?: string | number;
+}
+
+export interface InboundTaskQueryInput {
+  targetUrl: string;
+  taskId: string;
+  tenant?: string;
+  requestId?: string | number;
+}
+
+export interface PomiInboundClient {
+  sendMessage(input: InboundSendMessageInput): Promise<InboundSendHttpResult>;
+  getTask(input: InboundTaskQueryInput): Promise<InboundTaskHttpResult>;
+  cancelTask(input: InboundTaskQueryInput): Promise<InboundTaskHttpResult>;
+}
+
+export interface PublishedJwksDocument {
+  keys: PublishedEcJwk[];
+}
+
+function copyUnsignedCard(card: ExternalAgentCard): ExternalAgentCard {
+  const copy: ExternalAgentCard = {
+    name: card.name,
+    description: card.description,
+    version: card.version,
+  };
+  if (card.url !== undefined) {
+    copy.url = card.url;
+  }
+  if (card.supportedInterfaces !== undefined) {
+    copy.supportedInterfaces = card.supportedInterfaces;
+  }
+  if (card.capabilities !== undefined) {
+    copy.capabilities = card.capabilities;
+  }
+  if (card.defaultInputModes !== undefined) {
+    copy.defaultInputModes = card.defaultInputModes;
+  }
+  if (card.defaultOutputModes !== undefined) {
+    copy.defaultOutputModes = card.defaultOutputModes;
+  }
+  if (card.skills !== undefined) {
+    copy.skills = card.skills;
+  }
+  return copy;
+}
 
 /** Attaches an ERC-8004 registration extension to an Agent Card before signing. */
-export function withErc8004Extension<T extends ExternalAgentCard>(
-  card: T,
+export function withErc8004Extension(
+  card: ExternalAgentCard,
   registrations: readonly Erc8004RegistrationRef[],
-): T {
-  const existing = (card.capabilities?.extensions ?? []).filter((e) => e.uri !== ERC8004_EXTENSION_URI);
-  return {
-    ...card,
-    capabilities: {
-      ...(card.capabilities ?? {}),
-      extensions: [
-        ...existing,
-        {
-          uri: ERC8004_EXTENSION_URI,
-          required: false,
-          params: {
-            registrations: registrations.map((r) => ({
-              agentId: r.agentId,
-              agentRegistry: r.agentRegistry.toLowerCase(),
-            })),
-          },
-        },
-      ],
+): ExternalAgentCard {
+  const extensions: AgentCardExtension[] = [];
+  const prevExtensions = card.capabilities?.extensions ?? [];
+  for (const ext of prevExtensions) {
+    if (ext.uri !== ERC8004_EXTENSION_URI) {
+      extensions.push(ext);
+    }
+  }
+  const normalizedRegs: Erc8004RegistrationRef[] = [];
+  for (const r of registrations) {
+    normalizedRegs.push({
+      agentId: r.agentId,
+      agentRegistry: r.agentRegistry.toLowerCase(),
+    });
+  }
+  extensions.push({
+    uri: ERC8004_EXTENSION_URI,
+    required: false,
+    params: {
+      registrations: normalizedRegs,
     },
+  });
+
+  const next = copyUnsignedCard(card);
+  next.capabilities = {
+    ...(card.capabilities ?? {}),
+    extensions,
   };
+  return next;
 }
 
 /** Signs an Agent Card per A2A 8.4 using RFC 8785 canonical JSON and detached ES256 JWS. */
-export function signAgentCard<T extends ExternalAgentCard>(
-  card: T,
-  input: {
-    privateKey: KeyObject;
-    kid: string;
-    jku: string;
-    allowInsecureLocalhost?: boolean;
-  },
-): T & { signatures: AgentCardSignature[] } {
-  const normalizedJku = normalizeHttpsUrl(input.jku, input.allowInsecureLocalhost);
+export function signAgentCard(card: ExternalAgentCard, input: SignAgentCardInput): SignedAgentCard {
+  const normalizedJku = normalizeHttpsUrl(input.jku, input.allowInsecureLocalhost === true);
   if (!normalizedJku) {
     throw new TypeError(`jku must be an HTTPS URL: ${input.jku}`);
   }
-  const { signatures: _ignored, ...unsigned } = card;
+  const unsigned = copyUnsignedCard(card);
   const canonicalPayload = canonicalizeJson(unsigned);
   const signature = signDetachedJws(
     { kid: input.kid, jku: normalizedJku },
@@ -139,71 +304,112 @@ export function signAgentCard<T extends ExternalAgentCard>(
     input.privateKey,
   );
   return {
-    ...(unsigned as T),
+    ...unsigned,
     signatures: [signature],
   };
 }
 
-function extractRegistrations(card: Record<string, unknown>): Erc8004RegistrationRef[] {
-  const caps = card.capabilities && typeof card.capabilities === "object"
-    ? (card.capabilities as Record<string, unknown>)
-    : null;
-  const exts = Array.isArray(caps?.extensions) ? caps.extensions : [];
-  const found = exts.find(
-    (item): item is Record<string, unknown> =>
-      Boolean(item && typeof item === "object" && (item as Record<string, unknown>).uri === ERC8004_EXTENSION_URI),
-  );
-  const params = found?.params && typeof found.params === "object"
-    ? (found.params as Record<string, unknown>)
-    : null;
-  const regs = Array.isArray(params?.registrations) ? params.registrations : [];
-  return regs
-    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
-    .map((r) => ({
-      agentId: String(r.agentId ?? ""),
-      agentRegistry: String(r.agentRegistry ?? "").toLowerCase(),
-    }))
-    .filter((r) => r.agentId.length > 0 && r.agentRegistry.length > 0);
+function extractRegistrations(card: JsonObject): Erc8004RegistrationRef[] {
+  const out: Erc8004RegistrationRef[] = [];
+  const caps = card.capabilities && typeof card.capabilities === "object" ? (card.capabilities as JsonObject) : null;
+  if (!caps || !Array.isArray(caps.extensions)) {
+    return out;
+  }
+  let foundParams: JsonObject | null = null;
+  for (const item of caps.extensions) {
+    if (item && typeof item === "object" && !Array.isArray(item)) {
+      const rec = item as JsonObject;
+      if (rec.uri === ERC8004_EXTENSION_URI && rec.params && typeof rec.params === "object" && !Array.isArray(rec.params)) {
+        foundParams = rec.params as JsonObject;
+        break;
+      }
+    }
+  }
+  if (!foundParams || !Array.isArray(foundParams.registrations)) {
+    return out;
+  }
+  for (const item of foundParams.registrations) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const r = item as JsonObject;
+    const agentId = String(r.agentId ?? "");
+    const agentRegistry = String(r.agentRegistry ?? "").toLowerCase();
+    if (agentId.length > 0 && agentRegistry.length > 0) {
+      out.push({ agentId, agentRegistry });
+    }
+  }
+  return out;
+}
+
+function failCardVerification(code: string): CardVerificationResult {
+  return {
+    ok: false,
+    code,
+    cardUrl: "",
+    name: "",
+    jku: "",
+    keys: new Map<string, KeyObject>(),
+    registrations: [],
+  };
 }
 
 /** Verifies an A2A 8.4 signed Agent Card, enforcing exact `jku` same-host binding. */
-export async function verifySignedAgentCard(input: {
-  card: unknown;
-  cardUrl: string;
-  resolveJwks: (jku: string) => Promise<{ keys: unknown[] } | null> | { keys: unknown[] } | null;
-  allowInsecureLocalhost?: boolean;
-}): Promise<CardVerificationResult> {
-  const normalizedCardUrl = normalizeHttpsUrl(input.cardUrl, input.allowInsecureLocalhost);
+export async function verifySignedAgentCard(input: VerifySignedAgentCardInput): Promise<CardVerificationResult> {
+  const allowLocal = input.allowInsecureLocalhost === true;
+  const normalizedCardUrl = normalizeHttpsUrl(input.cardUrl, allowLocal);
   if (!normalizedCardUrl || !input.card || typeof input.card !== "object" || Array.isArray(input.card)) {
-    return { ok: false, code: "invalid_card" };
+    return failCardVerification("invalid_card");
   }
-  const cardObj = input.card as Record<string, unknown>;
-  const sigs = Array.isArray(cardObj.signatures) ? cardObj.signatures.slice(0, 5) : [];
-  if (sigs.length === 0) return { ok: false, code: "invalid_signature" };
+  const cardObj = input.card as JsonObject;
+  const rawSigs = Array.isArray(cardObj.signatures) ? cardObj.signatures : [];
+  const sigCount = rawSigs.length < 5 ? rawSigs.length : 5;
+  if (sigCount === 0) {
+    return failCardVerification("invalid_signature");
+  }
 
-  const { signatures: _ignored, ...unsigned } = cardObj;
-  const candidateForms = [unsigned, pruneEmptyValues(unsigned)].map((form) =>
-    Buffer.from(canonicalizeJson(form), "utf8").toString("base64url"),
-  );
+  const unsigned: JsonObject = {};
+  for (const k of Object.keys(cardObj)) {
+    if (k !== "signatures") {
+      unsigned[k] = cardObj[k];
+    }
+  }
+  const candidatePayloads: string[] = [
+    Buffer.from(canonicalizeJson(unsigned), "utf8").toString("base64url"),
+    Buffer.from(canonicalizeJson(pruneEmptyValues(unsigned)), "utf8").toString("base64url"),
+  ];
   const cardHost = new URL(normalizedCardUrl).host;
 
   let loadedJku: string | null = null;
   let loadedKeys = new Map<string, KeyObject>();
-  let lastError: "invalid_jku" | "host_mismatch" | "unknown_key" | "invalid_signature" = "invalid_signature";
+  let lastError = "invalid_signature";
 
-  for (const rawSig of sigs) {
-    if (!rawSig || typeof rawSig !== "object") continue;
-    const { protected: prot, signature } = rawSig as Record<string, unknown>;
-    if (typeof prot !== "string" || typeof signature !== "string") continue;
+  for (let i = 0; i < sigCount; i++) {
+    const rawSig = rawSigs[i];
+    if (!rawSig || typeof rawSig !== "object" || Array.isArray(rawSig)) {
+      continue;
+    }
+    const sigRec = rawSig as JsonObject;
+    const prot = sigRec.protected;
+    const signature = sigRec.signature;
+    if (typeof prot !== "string" || typeof signature !== "string") {
+      continue;
+    }
 
-    const parsedForms = candidateForms
-      .map((payload) => parseCompactJws(`${prot}.${payload}.${signature}`))
-      .filter((item): item is NonNullable<typeof item> => item !== null);
+    const parsedForms: ParsedJws[] = [];
+    for (const payload of candidatePayloads) {
+      const parsed = parseCompactJws(`${prot}.${payload}.${signature}`);
+      if (parsed !== null) {
+        parsedForms.push(parsed);
+      }
+    }
     const first = parsedForms[0];
-    if (!first) continue;
+    if (!first) {
+      continue;
+    }
 
     const rawJku = typeof first.header.jku === "string" ? first.header.jku : "";
-    const normalizedJku = normalizeHttpsUrl(rawJku, input.allowInsecureLocalhost);
+    const normalizedJku = normalizeHttpsUrl(rawJku, allowLocal);
     if (!normalizedJku) {
       lastError = "invalid_jku";
       continue;
@@ -216,23 +422,38 @@ export async function verifySignedAgentCard(input: {
     if (loadedJku === null) {
       const doc = await input.resolveJwks(normalizedJku);
       loadedJku = normalizedJku;
-      const rawKeys = Array.isArray(doc?.keys) ? doc.keys.slice(0, 20) : [];
-      loadedKeys = new Map();
-      for (const rawKey of rawKeys) {
-        const imported = importPublicEcJwk(rawKey);
-        if (imported) loadedKeys.set(imported.kid, imported.key);
+      loadedKeys = new Map<string, KeyObject>();
+      if (doc && Array.isArray(doc.keys)) {
+        const keyLimit = doc.keys.length < 20 ? doc.keys.length : 20;
+        for (let k = 0; k < keyLimit; k++) {
+          const imported = importPublicEcJwk(doc.keys[k]);
+          if (imported) {
+            loadedKeys.set(imported.kid, imported.key);
+          }
+        }
       }
     }
-    if (loadedJku !== normalizedJku) continue;
+    if (loadedJku !== normalizedJku) {
+      continue;
+    }
 
     const key = loadedKeys.get(first.header.kid);
     if (!key) {
       lastError = "unknown_key";
       continue;
     }
-    if (parsedForms.some((form) => form.verify(key))) {
+
+    let verified = false;
+    for (const form of parsedForms) {
+      if (form.verify(key)) {
+        verified = true;
+        break;
+      }
+    }
+    if (verified) {
       return {
         ok: true,
+        code: "",
         cardUrl: normalizedCardUrl,
         name: typeof cardObj.name === "string" ? cardObj.name : "",
         jku: normalizedJku,
@@ -243,20 +464,14 @@ export async function verifySignedAgentCard(input: {
     lastError = "invalid_signature";
   }
 
-  return { ok: false, code: lastError };
+  return failCardVerification(lastError);
 }
 
 /** Mints a single-use ES256 Bearer JWT (`exp - iat <= 300s`) for an inbound A2A request to Pomi. */
-export function mintInboundRequestToken(input: {
-  cardUrl: string;
-  targetUrl: string;
-  privateKey: KeyObject;
-  kid: string;
-  ttlSeconds?: number;
-  nowMs?: number;
-  jti?: string;
-}): string {
-  const ttl = Math.min(INBOUND_MAX_TOKEN_LIFE_SECONDS, Math.max(1, Math.trunc(input.ttlSeconds ?? 120)));
+export function mintInboundRequestToken(input: MintInboundTokenInput): string {
+  const rawTtl = Math.trunc(input.ttlSeconds ?? 120);
+  const lowBounded = rawTtl < 1 ? 1 : rawTtl;
+  const ttl = lowBounded > INBOUND_MAX_TOKEN_LIFE_SECONDS ? INBOUND_MAX_TOKEN_LIFE_SECONDS : lowBounded;
   const iat = Math.floor((input.nowMs ?? Date.now()) / 1_000);
   const exp = iat + ttl;
   return signCompactJws(
@@ -274,23 +489,45 @@ export function mintInboundRequestToken(input: {
   );
 }
 
+function splitBearerHeader(authorization: string | undefined): { scheme: string; token: string } {
+  const trimmed = (authorization ?? "").trim();
+  if (!trimmed) {
+    return { scheme: "", token: "" };
+  }
+  let splitAt = -1;
+  for (let i = 0; i < trimmed.length; i++) {
+    const c = trimmed.charCodeAt(i);
+    if (c === 32 || c === 9) {
+      splitAt = i;
+      break;
+    }
+  }
+  if (splitAt < 0) {
+    return { scheme: trimmed, token: "" };
+  }
+  const scheme = trimmed.slice(0, splitAt);
+  const token = trimmed.slice(splitAt + 1).trim();
+  return { scheme, token };
+}
+
 /** Verifies a single-use ES256 Bearer JWT against the sender's verified card keys. */
-export async function verifyInboundRequestToken(input: {
-  authorization: string | undefined;
-  targetUrl: string;
-  expectedIssuer: string;
-  keys: ReadonlyMap<string, KeyObject>;
-  consumeJti?: (key: string, expiresAtMs: number) => Promise<boolean> | boolean;
-  nowMs?: number;
-}): Promise<RequestTokenVerification> {
-  const [scheme = "", token = ""] = (input.authorization ?? "").trim().split(/\s+/);
-  if (scheme.toLowerCase() !== "bearer" || !token || token.length > 4_096) {
+export async function verifyInboundRequestToken(input: VerifyInboundTokenInput): Promise<RequestTokenVerification> {
+  const parsedAuth = splitBearerHeader(input.authorization);
+  if (parsedAuth.scheme.toLowerCase() !== "bearer" || !parsedAuth.token || parsedAuth.token.length > 4_096) {
     return { ok: false, code: "unsigned" };
   }
-  const signed = parseCompactJws(token);
-  if (!signed || !signed.payload) return { ok: false, code: "unsigned" };
+  const signed = parseCompactJws(parsedAuth.token);
+  if (!signed || !signed.payload) {
+    return { ok: false, code: "unsigned" };
+  }
 
-  const { iss, aud, htm, htu, iat, exp, jti } = signed.payload;
+  const iss = signed.payload.iss;
+  const aud = signed.payload.aud;
+  const htm = signed.payload.htm;
+  const htu = signed.payload.htu;
+  const iat = signed.payload.iat;
+  const exp = signed.payload.exp;
+  const jti = signed.payload.jti;
   if (typeof iss !== "string" || typeof jti !== "string" || !jti || jti.length > 200) {
     return { ok: false, code: "unsigned" };
   }
@@ -316,7 +553,9 @@ export async function verifyInboundRequestToken(input: {
 
   if (input.consumeJti) {
     const fresh = await input.consumeJti(`${iss}:${jti}`, exp * 1_000);
-    if (!fresh) return { ok: false, code: "used" };
+    if (!fresh) {
+      return { ok: false, code: "used" };
+    }
   }
 
   return {
@@ -329,91 +568,40 @@ export async function verifyInboundRequestToken(input: {
   };
 }
 
-export interface InboundTaskStatus {
-  state: string;
-  timestamp: string;
-}
+export class InboundRpcClient implements PomiInboundClient {
+  private readonly cardUrl: string;
+  private readonly privateKey: KeyObject;
+  private readonly kid: string;
+  private readonly version: string;
+  private readonly fetchFn: HttpFetch;
 
-export interface InboundTaskArtifact {
-  artifactId: string;
-  parts: Array<{ kind?: "text"; text: string }>;
-}
+  constructor(options: InboundClientOptions) {
+    this.cardUrl = options.cardUrl;
+    this.privateKey = options.privateKey;
+    this.kid = options.kid;
+    this.version = options.version === "0.3" ? "0.3" : "1.0";
+    this.fetchFn = options.fetchFn ?? (fetch as HttpFetch);
+  }
 
-export interface InboundTaskObject {
-  kind?: "task";
-  id: string;
-  contextId: string;
-  status: InboundTaskStatus;
-  artifacts?: InboundTaskArtifact[];
-}
-
-export interface JsonRpcResponse<T = unknown> {
-  jsonrpc: "2.0";
-  id: string | number | null;
-  result?: T;
-  error?: {
-    code: number;
-    message: string;
-    data?: unknown;
-  };
-}
-
-export interface InboundClientOptions {
-  cardUrl: string;
-  privateKey: KeyObject;
-  kid: string;
-  version?: A2AProtocolVersion;
-  fetchFn?: typeof fetch;
-}
-
-export interface PomiInboundClient {
-  sendMessage(input: {
-    targetUrl: string;
-    text: string;
-    messageId?: string;
-    taskId?: string;
-    contextId?: string;
-    tenant?: string;
-    requestId?: string | number;
-  }): Promise<{ status: number; body: JsonRpcResponse<{ task?: InboundTaskObject } & Partial<InboundTaskObject>> }>;
-  getTask(input: {
-    targetUrl: string;
-    taskId: string;
-    tenant?: string;
-    requestId?: string | number;
-  }): Promise<{ status: number; body: JsonRpcResponse<InboundTaskObject> }>;
-  cancelTask(input: {
-    targetUrl: string;
-    taskId: string;
-    tenant?: string;
-    requestId?: string | number;
-  }): Promise<{ status: number; body: JsonRpcResponse<InboundTaskObject> }>;
-}
-
-/** Creates a typed A2A v1.0 / v0.3 JSON-RPC 2.0 client that signs every request with a fresh ES256 JWT. */
-export function createPomiInboundClient(options: InboundClientOptions): PomiInboundClient {
-  const version: A2AProtocolVersion = options.version ?? "1.0";
-  const fetchFn = options.fetchFn ?? fetch;
-
-  async function rpc<T>(
+  private async postJsonRpc(
     targetUrl: string,
     method: string,
-    params: Record<string, unknown>,
+    params: JsonObject,
     requestId?: string | number,
-  ): Promise<{ status: number; body: JsonRpcResponse<T> }> {
+  ): Promise<{ status: number; body: unknown }> {
     const token = mintInboundRequestToken({
-      cardUrl: options.cardUrl,
+      cardUrl: this.cardUrl,
       targetUrl,
-      privateKey: options.privateKey,
-      kid: options.kid,
+      privateKey: this.privateKey,
+      kid: this.kid,
     });
-    const res = await fetchFn(targetUrl, {
+    const res = await this.fetchFn(targetUrl, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         accept: "application/json",
         authorization: `Bearer ${token}`,
-        "a2a-version": version,
+        "a2a-version": this.version,
       },
       body: JSON.stringify({
         jsonrpc: "2.0",
@@ -422,47 +610,72 @@ export function createPomiInboundClient(options: InboundClientOptions): PomiInbo
         params,
       }),
     });
-    const body = (await res.json()) as JsonRpcResponse<T>;
+    const body: unknown = await res.json();
     return { status: res.status, body };
   }
 
-  return {
-    sendMessage({ targetUrl, text, messageId, taskId, contextId, tenant, requestId }) {
-      const part = version === "0.3" ? { kind: "text", text } : { text };
-      const message: Record<string, unknown> = {
-        ...(version === "0.3" ? { kind: "message" } : {}),
-        messageId: messageId ?? randomId(12),
-        role: "user",
-        parts: [part],
-        ...(taskId ? { taskId } : {}),
-        ...(contextId ? { contextId } : {}),
-      };
-      const params: Record<string, unknown> = {
-        message,
-        ...(tenant ? { tenant } : {}),
-      };
-      return rpc(targetUrl, version === "0.3" ? "message/send" : "SendMessage", params, requestId);
-    },
-    getTask({ targetUrl, taskId, tenant, requestId }) {
-      return rpc(
-        targetUrl,
-        version === "0.3" ? "tasks/get" : "GetTask",
-        { id: taskId, ...(tenant ? { tenant } : {}) },
-        requestId,
-      );
-    },
-    cancelTask({ targetUrl, taskId, tenant, requestId }) {
-      return rpc(
-        targetUrl,
-        version === "0.3" ? "tasks/cancel" : "CancelTask",
-        { id: taskId, ...(tenant ? { tenant } : {}) },
-        requestId,
-      );
-    },
-  };
+  async sendMessage(input: InboundSendMessageInput): Promise<InboundSendHttpResult> {
+    const isV03 = this.version === "0.3";
+    const part: JsonObject = isV03 ? { kind: "text", text: input.text } : { text: input.text };
+    const message: JsonObject = {
+      messageId: input.messageId ?? randomId(12),
+      role: "user",
+      parts: [part],
+    };
+    if (isV03) {
+      message.kind = "message";
+    }
+    if (input.taskId) {
+      message.taskId = input.taskId;
+    }
+    if (input.contextId) {
+      message.contextId = input.contextId;
+    }
+    const params: JsonObject = { message };
+    if (input.tenant) {
+      params.tenant = input.tenant;
+    }
+    const method = isV03 ? "message/send" : "SendMessage";
+    const out = await this.postJsonRpc(input.targetUrl, method, params, input.requestId);
+    return {
+      status: out.status,
+      body: out.body as JsonRpcSendResponse,
+    };
+  }
+
+  async getTask(input: InboundTaskQueryInput): Promise<InboundTaskHttpResult> {
+    const params: JsonObject = { id: input.taskId };
+    if (input.tenant) {
+      params.tenant = input.tenant;
+    }
+    const method = this.version === "0.3" ? "tasks/get" : "GetTask";
+    const out = await this.postJsonRpc(input.targetUrl, method, params, input.requestId);
+    return {
+      status: out.status,
+      body: out.body as JsonRpcTaskResponse,
+    };
+  }
+
+  async cancelTask(input: InboundTaskQueryInput): Promise<InboundTaskHttpResult> {
+    const params: JsonObject = { id: input.taskId };
+    if (input.tenant) {
+      params.tenant = input.tenant;
+    }
+    const method = this.version === "0.3" ? "tasks/cancel" : "CancelTask";
+    const out = await this.postJsonRpc(input.targetUrl, method, params, input.requestId);
+    return {
+      status: out.status,
+      body: out.body as JsonRpcTaskResponse,
+    };
+  }
+}
+
+/** Creates an A2A v1.0 / v0.3 JSON-RPC 2.0 client that signs every request with a fresh ES256 JWT. */
+export function createPomiInboundClient(options: InboundClientOptions): PomiInboundClient {
+  return new InboundRpcClient(options);
 }
 
 /** Builds a public JWKS payload for hosting at the Agent Card's `jku` endpoint. */
-export function buildJwksDocument(keys: readonly PublishedEcJwk[]): { keys: PublishedEcJwk[] } {
+export function buildJwksDocument(keys: readonly PublishedEcJwk[]): PublishedJwksDocument {
   return { keys: [...keys] };
 }

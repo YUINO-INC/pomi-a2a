@@ -1,6 +1,6 @@
 /**
  * ES256 (P-256) JWK, RFC 7638 thumbprint, compact JWS/JWT, and bounded replay cache primitives.
- * Zero external dependencies; built exclusively on Node.js native WebCrypto/node:crypto.
+ * Zero external dependencies; written in flat, struct-oriented Go style.
  */
 import {
   createHash,
@@ -10,20 +10,22 @@ import {
   randomBytes,
   sign,
   verify,
+  type JsonWebKey as CryptoJsonWebKey,
   type KeyObject,
 } from "node:crypto";
+import type { JsonObject } from "./jcs.ts";
 
 export interface PublicEcJwk {
-  kty: "EC";
-  crv: "P-256";
+  kty: string;
+  crv: string;
   x: string;
   y: string;
 }
 
 export interface PublishedEcJwk extends PublicEcJwk {
   kid: string;
-  alg: "ES256";
-  use: "sig";
+  alg: string;
+  use: string;
 }
 
 export interface PrivateEcJwk extends PublicEcJwk {
@@ -40,32 +42,72 @@ export interface Es256KeyPair {
   privateJwk: PrivateEcJwk;
 }
 
+export interface JwsHeader {
+  alg: string;
+  kid: string;
+  typ?: string;
+  jku?: string;
+  poppy_dlg?: string;
+  [key: string]: unknown;
+}
+
+export interface DetachedJws {
+  protected: string;
+  signature: string;
+}
+
+export interface ImportedPublicKey {
+  kid: string;
+  jwk: PublicEcJwk;
+  key: KeyObject;
+}
+
 export interface ParsedJws {
-  header: Record<string, unknown> & { alg: "ES256"; kid: string };
-  payload: Record<string, unknown> | null;
+  header: JwsHeader;
+  payload: JsonObject | null;
   rawPayload: string;
+  signingInput: Buffer;
+  signature: Buffer;
   verify(publicKey: KeyObject): boolean;
 }
 
-const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+function isBase64UrlSegment(segment: string): boolean {
+  if (!segment) {
+    return false;
+  }
+  for (let i = 0; i < segment.length; i++) {
+    const code = segment.charCodeAt(i);
+    const isUpper = code >= 65 && code <= 90;
+    const isLower = code >= 97 && code <= 122;
+    const isDigit = code >= 48 && code <= 57;
+    const isDashOrUnderscore = code === 45 || code === 95;
+    if (!isUpper && !isLower && !isDigit && !isDashOrUnderscore) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function encodeBase64UrlJson(value: unknown): string {
   return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
 }
 
-function decodeBase64UrlObject(segment: string): Record<string, unknown> | null {
-  if (!segment || !BASE64URL_RE.test(segment)) return null;
+function decodeBase64UrlObject(segment: string): JsonObject | null {
+  if (!isBase64UrlSegment(segment)) {
+    return null;
+  }
   try {
     const parsed: unknown = JSON.parse(Buffer.from(segment, "base64url").toString("utf8"));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as JsonObject;
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-/** Generates a 128-bit cryptographically random base64url identifier. */
+/** Generates a cryptographically random base64url identifier (128 bits by default). */
 export function randomId(byteLength = 16): string {
   return randomBytes(byteLength).toString("base64url");
 }
@@ -93,17 +135,32 @@ export function jwkThumbprint(jwk: PublicEcJwk): string {
 
 /** Generates a fresh P-256 signing key pair with its RFC 7638 key identifier. */
 export function generateEs256KeyPair(): Es256KeyPair {
-  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const jwk = exportPublicJwk(publicKey);
+  const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const jwk = exportPublicJwk(pair.publicKey);
   const kid = jwkThumbprint(jwk);
-  const exportedPriv = privateKey.export({ format: "jwk" });
+  const exportedPriv = pair.privateKey.export({ format: "jwk" });
   return {
-    privateKey,
-    publicKey,
+    privateKey: pair.privateKey,
+    publicKey: pair.publicKey,
     jwk,
     kid,
-    publishedJwk: { ...jwk, kid, alg: "ES256", use: "sig" },
-    privateJwk: { ...jwk, d: String(exportedPriv.d), kid },
+    publishedJwk: {
+      kty: jwk.kty,
+      crv: jwk.crv,
+      x: jwk.x,
+      y: jwk.y,
+      kid,
+      alg: "ES256",
+      use: "sig",
+    },
+    privateJwk: {
+      kty: jwk.kty,
+      crv: jwk.crv,
+      x: jwk.x,
+      y: jwk.y,
+      d: String(exportedPriv.d),
+      kid,
+    },
   };
 }
 
@@ -112,20 +169,41 @@ export function importPrivateEcJwk(jwk: PrivateEcJwk): KeyObject {
   if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.x || !jwk.y || !jwk.d) {
     throw new TypeError("Invalid P-256 private JWK");
   }
-  return createPrivateKey({ key: jwk as never, format: "jwk" });
+  const raw: CryptoJsonWebKey = {
+    kty: jwk.kty,
+    crv: jwk.crv,
+    x: jwk.x,
+    y: jwk.y,
+    d: jwk.d,
+  };
+  return createPrivateKey({ key: raw, format: "jwk" });
 }
 
 /** Validates and imports a public P-256 JWK from a JWKS or `cnf.jwk` claim. */
-export function importPublicEcJwk(raw: unknown): { kid: string; jwk: PublicEcJwk; key: KeyObject } | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const rec = raw as Record<string, unknown>;
-  if (rec.kty !== "EC" || rec.crv !== "P-256") return null;
-  if (typeof rec.x !== "string" || typeof rec.y !== "string" || !rec.x || !rec.y) return null;
-  if (rec.use !== undefined && rec.use !== "sig") return null;
+export function importPublicEcJwk(raw: unknown): ImportedPublicKey | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as JsonObject;
+  if (rec.kty !== "EC" || rec.crv !== "P-256") {
+    return null;
+  }
+  if (typeof rec.x !== "string" || typeof rec.y !== "string" || !rec.x || !rec.y) {
+    return null;
+  }
+  if (rec.use !== undefined && rec.use !== "sig") {
+    return null;
+  }
   const jwk: PublicEcJwk = { kty: "EC", crv: "P-256", x: rec.x, y: rec.y };
-  const kid = typeof rec.kid === "string" && rec.kid.trim() ? rec.kid : jwkThumbprint(jwk);
+  let kid = "";
+  if (typeof rec.kid === "string" && rec.kid.trim()) {
+    kid = rec.kid;
+  } else {
+    kid = jwkThumbprint(jwk);
+  }
   try {
-    const key = createPublicKey({ key: jwk as never, format: "jwk" });
+    const cryptoJwk: CryptoJsonWebKey = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
+    const key = createPublicKey({ key: cryptoJwk, format: "jwk" });
     return { kid, jwk, key };
   } catch {
     return null;
@@ -134,11 +212,15 @@ export function importPublicEcJwk(raw: unknown): { kid: string; jwk: PublicEcJwk
 
 /** Signs a compact ES256 JWS/JWT using IEEE P1363 raw 64-byte signature encoding. */
 export function signCompactJws(
-  header: Record<string, unknown>,
-  claims: Record<string, unknown>,
+  header: JsonObject,
+  claims: JsonObject,
   privateKey: KeyObject,
 ): string {
-  const signingInput = `${encodeBase64UrlJson({ alg: "ES256", ...header })}.${encodeBase64UrlJson(claims)}`;
+  const fullHeader: JsonObject = { alg: "ES256" };
+  for (const k of Object.keys(header)) {
+    fullHeader[k] = header[k];
+  }
+  const signingInput = `${encodeBase64UrlJson(fullHeader)}.${encodeBase64UrlJson(claims)}`;
   const sig = sign("sha256", Buffer.from(signingInput, "utf8"), {
     key: privateKey,
     dsaEncoding: "ieee-p1363",
@@ -148,14 +230,21 @@ export function signCompactJws(
 
 /** Signs raw payload bytes into a detached ES256 JWS (`protected` header + `signature`). */
 export function signDetachedJws(
-  header: Record<string, unknown>,
+  header: JsonObject,
   payloadBytes: Buffer | string,
   privateKey: KeyObject,
-): { protected: string; signature: string } {
-  const protectedHeader = encodeBase64UrlJson({ alg: "ES256", ...header });
-  const encodedPayload = Buffer.isBuffer(payloadBytes)
-    ? payloadBytes.toString("base64url")
-    : Buffer.from(payloadBytes, "utf8").toString("base64url");
+): DetachedJws {
+  const fullHeader: JsonObject = { alg: "ES256" };
+  for (const k of Object.keys(header)) {
+    fullHeader[k] = header[k];
+  }
+  const protectedHeader = encodeBase64UrlJson(fullHeader);
+  let encodedPayload = "";
+  if (Buffer.isBuffer(payloadBytes)) {
+    encodedPayload = payloadBytes.toString("base64url");
+  } else {
+    encodedPayload = Buffer.from(payloadBytes, "utf8").toString("base64url");
+  }
   const signingInput = `${protectedHeader}.${encodedPayload}`;
   const signature = sign("sha256", Buffer.from(signingInput, "utf8"), {
     key: privateKey,
@@ -164,60 +253,119 @@ export function signDetachedJws(
   return { protected: protectedHeader, signature };
 }
 
+/** Verifies a parsed ES256 JWS against a public P-256 key. */
+export function verifyCompactJws(parsed: ParsedJws, publicKey: KeyObject): boolean {
+  return verify(
+    "sha256",
+    parsed.signingInput,
+    { key: publicKey, dsaEncoding: "ieee-p1363" },
+    parsed.signature,
+  );
+}
+
+class CompactJws implements ParsedJws {
+  header: JwsHeader;
+  payload: JsonObject | null;
+  rawPayload: string;
+  signingInput: Buffer;
+  signature: Buffer;
+
+  constructor(
+    header: JwsHeader,
+    payload: JsonObject | null,
+    rawPayload: string,
+    signingInput: Buffer,
+    signature: Buffer,
+  ) {
+    this.header = header;
+    this.payload = payload;
+    this.rawPayload = rawPayload;
+    this.signingInput = signingInput;
+    this.signature = signature;
+  }
+
+  verify(publicKey: KeyObject): boolean {
+    return verifyCompactJws(this, publicKey);
+  }
+}
+
 /** Parses a compact 3-segment ES256 JWS and exposes cryptographic verification against a public key. */
 export function parseCompactJws(compact: string): ParsedJws | null {
   const parts = compact.split(".");
-  if (parts.length !== 3) return null;
-  const [rawHeader, rawPayload, rawSig] = parts as [string, string, string];
-  if (!BASE64URL_RE.test(rawHeader) || !BASE64URL_RE.test(rawPayload) || !BASE64URL_RE.test(rawSig)) {
+  if (parts.length !== 3) {
     return null;
   }
-  const header = decodeBase64UrlObject(rawHeader);
-  if (!header || header.alg !== "ES256" || typeof header.kid !== "string" || !header.kid || "crit" in header) {
+  const rawHeader = parts[0] ?? "";
+  const rawPayload = parts[1] ?? "";
+  const rawSig = parts[2] ?? "";
+  if (!isBase64UrlSegment(rawHeader) || !isBase64UrlSegment(rawPayload) || !isBase64UrlSegment(rawSig)) {
     return null;
   }
+  const decodedHeader = decodeBase64UrlObject(rawHeader);
+  if (
+    !decodedHeader ||
+    decodedHeader.alg !== "ES256" ||
+    typeof decodedHeader.kid !== "string" ||
+    !decodedHeader.kid ||
+    "crit" in decodedHeader
+  ) {
+    return null;
+  }
+  const header: JwsHeader = {
+    ...decodedHeader,
+    alg: "ES256",
+    kid: decodedHeader.kid,
+  };
   const payload = decodeBase64UrlObject(rawPayload);
   const signature = Buffer.from(rawSig, "base64url");
   const signingInput = Buffer.from(`${rawHeader}.${rawPayload}`, "utf8");
-  return {
-    header: header as ParsedJws["header"],
-    payload,
-    rawPayload,
-    verify: (publicKey: KeyObject) => verify("sha256", signingInput, { key: publicKey, dsaEncoding: "ieee-p1363" }, signature),
-  };
+  return new CompactJws(header, payload, rawPayload, signingInput, signature);
 }
 
 /** Bounded in-memory replay cache keyed by single-use `jti` values. */
 export class ReplayCache {
-  readonly #entries = new Map<string, number>();
-  readonly #maxEntries: number;
+  private readonly entries: Map<string, number>;
+  private readonly maxEntries: number;
 
   constructor(maxEntries = 10_000) {
-    this.#maxEntries = Math.max(16, maxEntries);
+    this.entries = new Map<string, number>();
+    this.maxEntries = maxEntries < 16 ? 16 : maxEntries;
   }
 
   /** Records a unique key until `expiresAtMs`. Returns false if the key was already seen and not yet expired. */
   consume(key: string, expiresAtMs: number, nowMs = Date.now()): boolean {
-    const existing = this.#entries.get(key);
+    const existing = this.entries.get(key);
     if (existing !== undefined) {
-      if (existing > nowMs) return false;
-      this.#entries.delete(key);
-    }
-    if (this.#entries.size >= this.#maxEntries) {
-      for (const [k, exp] of this.#entries) {
-        if (exp <= nowMs) this.#entries.delete(k);
-        if (this.#entries.size < this.#maxEntries) break;
+      if (existing > nowMs) {
+        return false;
       }
-      if (this.#entries.size >= this.#maxEntries) {
-        const oldest = this.#entries.keys().next().value;
-        if (oldest !== undefined) this.#entries.delete(oldest);
+      this.entries.delete(key);
+    }
+    if (this.entries.size >= this.maxEntries) {
+      for (const [k, exp] of this.entries) {
+        if (exp <= nowMs) {
+          this.entries.delete(k);
+        }
+        if (this.entries.size < this.maxEntries) {
+          break;
+        }
+      }
+      if (this.entries.size >= this.maxEntries) {
+        const oldest = this.entries.keys().next().value;
+        if (oldest !== undefined) {
+          this.entries.delete(oldest);
+        }
       }
     }
-    this.#entries.set(key, expiresAtMs);
+    this.entries.set(key, expiresAtMs);
     return true;
   }
 
+  count(): number {
+    return this.entries.size;
+  }
+
   get size(): number {
-    return this.#entries.size;
+    return this.entries.size;
   }
 }

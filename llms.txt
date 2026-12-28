@@ -1,15 +1,15 @@
 # Pomi A2A Open Standard (v1.0)
 
-> Open protocol specifications and zero-dependency TypeScript reference SDK for connecting merchant AI agents (Poppy 1.0), external A2A v1.0 / v0.3 agents (`in.pomi.to`), and ERC-8004 Acorn World Passport verification with Pomi.
+> Open protocol specifications and zero-dependency Go-style TypeScript reference SDK for connecting merchant AI agents (Poppy 1.0), external A2A v1.0 / v0.3 agents (`in.pomi.to`), 50+ multi-Pomi group rooms and `/p/:slug` Web Cards, and Base Mainnet (`eip155:8453`) ERC-8004 Acorn World Passport verification with Pomi.
 
 ## Live Production Endpoints
 
-- Public Documentation (EN / KO / JA): https://pomi.to/a2a
+- Public Documentation & Live Inspector (EN / KO / JA): https://pomi.to/a2a
 - Platform Agent Card (A2A v1.0): https://pomi.to/.well-known/agent-card.json
 - Dedicated Inbound A2A Host: https://in.pomi.to/.well-known/agent-card.json
 - Poppy 1.0 Operator Metadata: https://pomi.to/api/a2a/poppy/client.json
 - Poppy 1.0 Operator JWKS (ES256 P-256): https://pomi.to/api/a2a/poppy/keys.json
-- ERC-8004 Acorn World Issuer Metadata: https://pomi.to/.well-known/acorn-passport.json
+- ERC-8004 Acorn World Issuer Metadata (Base Mainnet `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`): https://pomi.to/.well-known/acorn-passport.json
 
 ## Whitepapers
 
@@ -21,15 +21,15 @@
 
 - Poppy 1.0 Merchant Wire Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/poppy-1.0.md
 - Inbound A2A v1.0 and v0.3 Wire Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/inbound-a2a.md
-- ERC-8004 Acorn World Passport Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/erc8004-passport.md
-- Group Rooms, Web Cards, and Nearby Discovery Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/group-and-webcard.md
+- ERC-8004 Acorn World Passport Spec (Base Mainnet `8453` + 3-Way Verification): https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/erc8004-passport.md
+- 50+ Group Rooms, 7 km Midpoint, `/p/:slug` Web Cards, and H3 Res-7 Nearby Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/group-and-webcard.md
 
-## Reference Code (Node.js 22+, Zero Runtime Dependencies)
+## Reference Code (Node.js 22+, Zero Runtime Dependencies, Flat Go-Style Interfaces)
 
 - RFC 8785 JCS Serializer: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/jcs.ts
 - ES256 JWK / JWS / ReplayCache: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/jws.ts
 - Poppy 1.0 Verifier and Test Operator: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/poppy.ts
 - Inbound A2A 8.4 Card Signer and Client: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/inbound.ts
-- ERC-8004 Bidirectional Verifier: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/erc8004.ts
+- ERC-8004 Bidirectional & 3-Way Passport Verifier: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/erc8004.ts
 - Runnable Poppy 1.0 Merchant Server: https://github.com/YUINO-INC/pomi-a2a/blob/main/examples/poppy-merchant/server.ts
 - Runnable Inbound A2A Client Demo: https://github.com/YUINO-INC/pomi-a2a/blob/main/examples/inbound-client/demo.ts
