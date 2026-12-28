@@ -4,12 +4,13 @@ import { test } from "node:test";
 import { createPoppyMerchantServer } from "../examples/poppy-merchant/server.ts";
 import {
   ReplayCache,
-  buildPoppyDiscovery,
   createOperatorJwksResolver,
   createPoppyOperator,
   generateEs256KeyPair,
   signCompactJws,
   verifyPoppyRequest,
+  type HttpFetch,
+  type PoppyDiscoveryDocument,
 } from "../src/index.ts";
 
 test("Poppy 1.0 two-tier delegation and session signature round-trips and enforces every security check", async () => {
@@ -163,7 +164,7 @@ test("Poppy 1.0 reference merchant server handles discovery, idempotency, handof
     // 1. Discovery document matches exact Poppy 1.0 schema
     const discRes = await fetch(`${origin}/.well-known/poppy.json`);
     assert.equal(discRes.status, 200);
-    const disc = (await discRes.json()) as ReturnType<typeof buildPoppyDiscovery>;
+    const disc = (await discRes.json()) as PoppyDiscoveryDocument;
     assert.equal(disc.protocol_version, "1.0");
     assert.equal(disc.organization.domain, `127.0.0.1:${port}`);
     assert.equal(disc.agent.protocols[0]?.endpoint, `${origin}/poppy/conversations`);
@@ -257,12 +258,11 @@ test("Poppy 1.0 reference merchant server handles discovery, idempotency, handof
 test("createOperatorJwksResolver validates origin matching and resolves P-256 keys", async () => {
   const kp = generateEs256KeyPair();
   const operator = createPoppyOperator({ origin: "https://pomi.to", keyPair: kp });
-  const mockFetch = (async (input: string | URL) => {
-    const u = String(input);
-    if (u === operator.clientId) return new Response(JSON.stringify(operator.clientDocument), { status: 200 });
-    if (u === operator.jwksUri) return new Response(JSON.stringify(operator.jwks), { status: 200 });
+  const mockFetch: HttpFetch = async (input: string) => {
+    if (input === operator.clientId) return new Response(JSON.stringify(operator.clientDocument), { status: 200 });
+    if (input === operator.jwksUri) return new Response(JSON.stringify(operator.jwks), { status: 200 });
     return new Response("not found", { status: 404 });
-  }) as typeof fetch;
+  };
 
   const resolver = createOperatorJwksResolver({ fetchFn: mockFetch });
   const resolved = await resolver(operator.clientId, kp.kid);

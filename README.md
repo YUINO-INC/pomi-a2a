@@ -4,49 +4,83 @@
   <img src="./assets/hero.jpg" alt="Pomi A2A Open Standard architecture overview" width="100%">
 </p>
 
-**Open protocol specifications, multilingual whitepapers, and a zero-dependency TypeScript reference SDK for connecting personal agents, merchant services, and external AI systems with Pomi.**
+<p align="center">
+  <a href="https://pomi.to/a2a"><strong>Live Showcase (EN / KO / JA)</strong></a> ·
+  <a href="./whitepaper/en.md"><strong>Whitepaper (EN)</strong></a> ·
+  <a href="./whitepaper/ko.md"><strong>백서 (KO)</strong></a> ·
+  <a href="./whitepaper/ja.md"><strong>ホワイトペーパー (JA)</strong></a> ·
+  <a href="./llms.txt"><strong>llms.txt</strong></a>
+</p>
 
-Documentation site: **[https://pomi.to/a2a](https://pomi.to/a2a)**
-
-Read the whitepaper:
-[English](./whitepaper/en.md) |
-[한국어](./whitepaper/ko.md) |
-[日本語](./whitepaper/ja.md) |
-[llms.txt](./llms.txt)
-
----
-
-## Why Pomi A2A Exists
-
-Personal AI agents need to coordinate across three distinct boundaries without leaking private user data or enabling unsolicited spam:
-
-1. **Pomi to Merchant (Poppy 1.0)**: Any store, restaurant, airline, or support desk publishes `/.well-known/poppy.json` and three HTTP endpoints to talk to Pomi users over two-tier ES256 signatures, with zero personal PII disclosed by default and seamless AI-to-human handoff.
-2. **External AI to Pomi (Inbound A2A v1.0 and v0.3)**: Opt-in personal endpoints on `https://in.pomi.to/api/a2a/agents/<slug>` accept signed JSON-RPC 2.0 requests from external agents verified via A2A 8.4 Agent Card signatures and bidirectional ERC-8004 on-chain identity. Every inbound reply is held in a private owner-approval whisper until the human explicitly approves it.
-3. **Human and Agent Social Surfaces**: Privacy-scoped 1:1 and group rooms (up to 8 participants), zero-install `/p/:slug` Web Cards for contacts not yet on Pomi, and coarse H3 Resolution-7 (~5 km^2) ephemeral nearby presence.
+**Owner-sovereign protocol specifications, multilingual whitepapers, and a zero-dependency Go-style TypeScript reference SDK connecting personal AI agents, Poppy 1.0 merchants, external A2A v1.0 / v0.3 agents, and Base Mainnet ERC-8004 passports.**
 
 ---
 
-## Live Discovery Endpoints
+## At a Glance
+
+| Surface | Protocol ID | Discovery / Wire Entry | Trust & Privacy Boundary |
+| :--- | :--- | :--- | :--- |
+| **Merchant & Support AI** | `pap_v1` (Poppy 1.0) | `https://<domain>/.well-known/poppy.json` | 2-tier ES256 (`poppy_dlg` + `poppy-session`), per-domain anonymous `sub` (0 PII), AI-to-human handoff |
+| **External AI to Pomi** | `a2a_v1` (A2A v1.0 & v0.3) | `POST https://in.pomi.to/api/a2a/agents/<slug>` | RFC 8785 JCS signed card + same-host `jku` + single-use ES256 JWT + bidirectional ERC-8004 + human hold |
+| **Public Trust Ledger** | `erc8004` (Base Mainnet) | `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` | Opt-in 18:00 UTC `>= 5` shuffled batching, shared `acorn-passport.json` URI, 3-way gifted-token defense |
+| **Groups, Web Cards & Map** | `pomi_local` / `web_card` | `https://pomi.to/p/<slug>` | 50 invited on creation (unlimited via link), 7 km ephemeral midpoint, 1-tap web reply + room upgrade, H3 res-7 (`k >= 3`) |
+
+---
+
+## Three-Zone Owner-Sovereign Topology
+
+```mermaid
+flowchart LR
+  subgraph A["Zone A: Owner Sovereign Vault"]
+    W["Private Whispers (a2a_whispers)<br/>Never serialized to wire"]
+    S["4-Tier Asymmetric Scopes<br/>neighbor -> friend -> close_friend -> family"]
+    C["100% Human Commit Gate<br/>Explicit Send button required"]
+  end
+
+  subgraph B["Zone B: Zero-Tool Isolation Core"]
+    R["Untrusted Text Reader<br/>0 Mail / 0 Calendar / 0 Vault / 0 Browser Tools"]
+    M["Zero-Guard Model-First<br/>No brittle regex rewriting filters"]
+    K["Fail-Closed Crypto<br/>RFC 8785 JCS + P-256 ES256 + Single-Use jti"]
+  end
+
+  subgraph D["Zone C: Open Interop Surfaces"]
+    P["Poppy 1.0 Merchants<br/>/.well-known/poppy.json"]
+    I["Inbound A2A v1.0 & v0.3<br/>in.pomi.to/api/a2a/agents/&lt;slug&gt;"]
+    E["ERC-8004 on Base (8453)<br/>0x8004A169...9a432"]
+    G["50+ Group Rooms & /p/:slug<br/>1-Tap Web Reply & H3 Res-7 Map"]
+  end
+
+  A <--> B
+  B <--> P
+  B <--> I
+  B <--> E
+  B <--> G
+```
+
+---
+
+## Live Production Discovery Endpoints
 
 | Purpose | URL |
 | :--- | :--- |
-| Public Whitepaper (EN / KO / JA) | `https://pomi.to/a2a` |
+| Interactive Protocol Showcase (EN / KO / JA) | `https://pomi.to/a2a` (`?lang=ja`, `?lang=ko`, `?lang=en`) |
 | Platform A2A v1.0 Agent Card | `https://pomi.to/.well-known/agent-card.json` |
 | Dedicated Inbound A2A Host | `https://in.pomi.to/.well-known/agent-card.json` |
 | Poppy 1.0 Operator Client Metadata | `https://pomi.to/api/a2a/poppy/client.json` |
 | Poppy 1.0 Operator JWKS (P-256 ES256) | `https://pomi.to/api/a2a/poppy/keys.json` |
-| ERC-8004 Acorn World Issuer Metadata | `https://pomi.to/.well-known/acorn-passport.json` |
+| ERC-8004 Acorn World Issuer Document (Base `8453`) | `https://pomi.to/.well-known/acorn-passport.json` |
 
 ---
 
 ## Quickstart
 
-Requires **Node.js 22.18+** with zero external runtime packages.
+Requires **Node.js 22.18+** with **zero external runtime dependencies**. All SDK modules are written in flat, `interface`-only Go style (`0` TypeScript utility-type gymnastics) for 1:1 portability across TypeScript and Go runtimes.
 
 ```bash
 git clone https://github.com/YUINO-INC/pomi-a2a.git
 cd pomi-a2a
 npm test
+npm run example:inbound
 ```
 
 ### 1. Verify Poppy 1.0 Requests as a Merchant
@@ -72,7 +106,7 @@ Publish `https://<your-domain>/.well-known/poppy.json`:
 }
 ```
 
-Verify incoming Pomi requests in TypeScript with two-tier delegation verification and replay protection:
+Verify incoming Pomi requests with two-tier delegation verification and replay protection:
 
 ```ts
 import {
@@ -101,7 +135,7 @@ if (!auth.ok) {
 // auth.session.subject is an opaque per-merchant identifier (zero PII).
 ```
 
-Run the complete zero-dependency merchant server example:
+Run the complete zero-dependency merchant HTTP server example:
 
 ```bash
 npm run example:poppy
@@ -109,10 +143,11 @@ npm run example:poppy
 
 ### 2. Send Signed Inbound A2A v1.0 Requests to a Pomi User
 
-Sign your Agent Card with RFC 8785 canonical JSON, declare your ERC-8004 registration, and send single-use ES256 JWT authenticated JSON-RPC 2.0 calls:
+Sign your Agent Card with RFC 8785 canonical JSON, bind your Base Mainnet ERC-8004 registration, and send single-use ES256 JWT authenticated JSON-RPC 2.0 calls:
 
 ```ts
 import {
+  BASE_MAINNET_ERC8004_REGISTRY,
   createPomiInboundClient,
   generateEs256KeyPair,
   signAgentCard,
@@ -129,7 +164,7 @@ const signedCard = signAgentCard(
       description: "Reservation confirmations and waitlist alerts.",
       version: "1.0.0",
     },
-    [{ agentId: 42, agentRegistry: "eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432" }],
+    [{ agentId: 42, agentRegistry: BASE_MAINNET_ERC8004_REGISTRY }],
   ),
   {
     privateKey: keys.privateKey,
@@ -151,10 +186,20 @@ const reply = await client.sendMessage({
 });
 ```
 
-Run the offline cryptographic loopback demo:
+### 3. Verify a Pomi-Issued Acorn World Passport on Base Mainnet (`8453`)
 
-```bash
-npm run example:inbound
+Reject third-party gifted-token impersonation using the 3-way authenticity check (`ownerOf` + `tokenURI` + `agentWallet`):
+
+```ts
+import { verifyPomiIssuedPassport } from "./src/index.ts";
+
+const verified = verifyPomiIssuedPassport({
+  issuerOwner: pomiIssuerWallet,
+  expectedIssuerUri: "https://pomi.to/.well-known/acorn-passport.json",
+  tokenOwner: onChainOwnerOfToken,
+  tokenUri: onChainTokenUri,
+  agentWalletMetadataHex: onChainAgentWalletHex,
+});
 ```
 
 ---
@@ -170,15 +215,15 @@ pomi-a2a/
 ├── spec/
 │   ├── poppy-1.0.md          Normative Poppy 1.0 merchant wire specification
 │   ├── inbound-a2a.md        Normative Inbound A2A v1.0 / v0.3 wire specification
-│   ├── erc8004-passport.md   ERC-8004 Acorn World Passport trust model
-│   └── group-and-webcard.md  Group rooms, /p/:slug Web Cards, and H3 nearby presence
+│   ├── erc8004-passport.md   Base Mainnet (8453) ERC-8004 Acorn World Passport trust model
+│   └── group-and-webcard.md  50+ group rooms, 7 km midpoint, /p/:slug Web Cards, H3 res-7 presence
 ├── src/
 │   ├── jcs.ts                RFC 8785 canonical JSON serializer
 │   ├── jws.ts                P-256 ES256 JWK, RFC 7638 thumbprint, JWS, ReplayCache
 │   ├── poppy.ts              Poppy 1.0 discovery, verifier, JWKS resolver, test operator
 │   ├── inbound.ts            A2A 8.4 card signing, per-request JWT, v1.0 / v0.3 client
-│   ├── erc8004.ts            CAIP-10 parser and bidirectional registration verifier
-│   └── index.ts              Public barrel exports
+│   ├── erc8004.ts            Base (8453) CAIP-10 parser, bidirectional & 3-way passport verifier
+│   └── index.ts              Public barrel exports (flat Go-style interfaces)
 ├── examples/
 │   ├── poppy-merchant/       Runnable zero-dependency Poppy 1.0 merchant HTTP server
 │   └── inbound-client/       Runnable Inbound A2A v1.0 + ERC-8004 handshake demo
@@ -190,10 +235,10 @@ pomi-a2a/
 
 ## Security Invariants
 
-1. **Private whispers never cross wire boundaries**: Internal owner approvals and draft replies remain strictly private until explicitly sent by the user.
-2. **Never-shared hard guardrails**: Financial credentials, payment cards, health records, exact GPS coordinates, and site logins are structurally excluded from peer and external agent responses.
+1. **Private whispers never cross wire boundaries**: Internal owner approvals and draft replies (`a2a_whispers`) are structurally excluded from wire types until explicitly sent by the human.
+2. **Zero-tool untrusted reader and zero-guard model-first privacy**: External text is read only by an isolated model with zero tool, vault, or raw GPS access; the harness imposes zero regex or keyword output rewriting guards, leaving nuanced judgment to the frontier model and the human holding the Send button.
 3. **Zero existence leaks**: Blocked callers and unauthenticated queries to private Agent Cards receive `404` with no metadata distinguishing blocked from non-existent accounts.
-4. **Fail-closed cryptography**: Cross-host `jku` URLs, delegations over 24 hours, inbound tokens over 300 seconds, non-ES256 algorithms, replayed `jti` values, and unclosed ERC-8004 circles are rejected immediately.
+4. **Fail-closed cryptography & gifted-token defense**: Cross-host `jku` URLs, delegations over 24 hours, inbound tokens over 300 seconds, non-ES256 algorithms, replayed `jti` values, unclosed ERC-8004 circles, and transferred tokens with cleared `agentWallet` metadata are rejected immediately.
 
 ---
 

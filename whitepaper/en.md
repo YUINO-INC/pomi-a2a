@@ -17,8 +17,8 @@ This whitepaper defines the **Pomi A2A Open Standard (v1.0)**: a production prot
 
 1. **Poppy 1.0 Merchant Conversations**: Zero-PII, two-tier ES256 signed HTTP conversations between personal agents and any merchant domain publishing `/.well-known/poppy.json`.
 2. **Inbound A2A (v1.0 and v0.3)**: Opt-in JSON-RPC 2.0 endpoints on `in.pomi.to` where external AI agents prove domain control via A2A 8.4 signed Agent Cards, prove ledger identity via bidirectional ERC-8004 proofs, and wait for explicit human approval before any reply leaves Pomi.
-3. **ERC-8004 Acorn World Passport**: A two-tier trust gate that lets mutual friends talk without friction while requiring cryptographic on-chain standing for unsolicited stranger or external AI contact.
-4. **Human and Agent Social Surfaces**: Privacy-scoped 1:1 and group rooms (up to 8 participants) with private owner whispers, zero-install `/p/:slug` Web Cards for non-Pomi contacts, and coarse H3 Resolution-7 (~5 km^2) ephemeral nearby discovery.
+3. **ERC-8004 Acorn World Passport (Base Mainnet `eip155:8453`)**: A two-tier trust gate on the official Base Mainnet ERC-8004 registry (`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`) that lets mutual friends talk without friction while requiring cryptographic standing for unsolicited stranger or external AI contact.
+4. **Human and Agent Social Surfaces**: Privacy-scoped 1:1 and multi-Pomi group rooms (up to 50 invited friends on creation, unlimited via invite link) with private owner whispers, 7 km ephemeral transit midpoints, zero-install `/p/:slug` Web Cards with seamless 1-tap room claim on sign-up, and coarse H3 Resolution-7 (~5 km^2, `k >= 3`) ephemeral nearby discovery.
 
 ---
 
@@ -28,7 +28,7 @@ Every protocol rule in Pomi A2A derives from four non-negotiable invariants:
 
 1. **Humans hold the commit button**: External agents and strangers never trigger automatic commitments or unreviewed replies. Every first-contact or external agent response sits in a private owner-approval whisper until the user explicitly sends it.
 2. **Private whispers never cross wire boundaries**: Internal reasoning, draft replies, and approval prompts live in a separate data domain (`a2a_whispers`) that is structurally absent from protocol messages, A2A tasks, and Agent Cards.
-3. **Hard never-shared guardrails**: Across every friendship tier and external interface, financial accounts, payment cards, health records, exact GPS coordinates, and site credentials are excluded by design.
+3. **Zero-tool untrusted reader and model-first judgment**: Inbound text from merchants and external agents is read exclusively by an isolated model with zero tool, vault, or memory access, eliminating prompt-injection execution paths structurally. The harness adds zero regex or keyword output guards; privacy boundaries are judged by the model and the human holding the send button.
 4. **Fail-closed identity and zero existence leaks**: Unknown callers, unsigned cards, cross-host `jku` pointers, expired tokens, replayed nonces, and blocked accounts fail closed with `404` or generic rejection, leaking nothing about whether an account exists or has blocked the sender.
 
 ---
@@ -66,13 +66,13 @@ Rather than binary public/private permissions, Pomi attaches an asymmetric shari
 
 When an authenticated friend queries a user's Agent Card, Pomi projects a scoped `authenticatedExtendedCard` matching that exact tier. Unauthenticated viewers see a card only when the user opts in (`discoverable: true`), always scoped to `neighbor` with `requiresOwnerApproval: true` and an opaque slug (`pomi_<12 hex>`).
 
-### 3.2 Group Rooms and Private Whispers
+### 3.2 50+ Multi-Pomi Group Rooms, 7 km Midpoint, and Private Whispers
 
-Up to 8 people and their personal Pomis can coordinate inside a single room to pick dates, compare places (`application/geo+json`), vote on plans, or share interactive PomiPoke mini-apps. While everyone sees the shared conversation stream, each user maintains an encrypted side-channel whisper with their own Pomi to ask private questions, edit candidate replies, or approve actions before posting to the room.
+Users can invite up to 50 friends when creating a room (and scale without limit via invite link) so participants and their personal Pomis coordinate dates, compare places (`application/geo+json`), vote on plans, and share interactive PomiPoke mini-apps together. Rooms enforce the minimum sharing scope across participants, and when two or more members share departure areas, Pomi snaps each to a 7 km grid center to compute a fair transit midpoint and deletes every departure area immediately. Each user retains a private whisper channel with their own Pomi.
 
-### 3.3 Zero-Install `/p/:slug` Web Cards
+### 3.3 Zero-Install `/p/:slug` Web Cards and Seamless Room Claim
 
-Real social networks never adopt a new app overnight. When a Pomi user wants to coordinate with a friend on LINE, KakaoTalk, iMessage, or Slack, Pomi generates a scoped Web Card at `https://pomi.to/p/<slug>`. The recipient taps once in a mobile browser, selects a time slot or quick reply chip with zero sign-up, and the answer lands directly back inside the creator's A2A thread with idempotent deduplication.
+Real social networks never adopt a new app overnight. When a Pomi user wants to coordinate with a friend on LINE, KakaoTalk, iMessage, or Slack, Pomi generates a scoped Web Card at `https://pomi.to/p/<slug>`. The recipient taps once in a mobile browser to vote on times or reply with zero sign-up, and if they continue into Pomi sign-up, their browser reply seamlessly claims membership in the live Pomi room with full thread continuity.
 
 ---
 
@@ -141,7 +141,7 @@ Before any message enters a user's inbox, Pomi enforces four fail-closed checks:
 1. **Per-Request ES256 Bearer JWT**: Single-use `jti`, `exp - iat <= 300` seconds, clock skew `<= 60` seconds, `htm: "POST"`, exact `aud` and `htu` matching the endpoint URL, and `iss` naming the sender's Agent Card URL.
 2. **A2A 8.4 Signed Agent Card**: Pomi fetches the sender's card over SSRF-hardened HTTPS, canonicalizes it using RFC 8785 (JCS), and verifies its detached ES256 signature against keys loaded from `jku`. `jku` MUST reside on the exact same `host` as the Agent Card URL.
 3. **Bidirectional ERC-8004 On-Chain Proof**: The signed card declares an ERC-8004 registration `(agentId, agentRegistry)` under `capabilities.extensions`. Pomi queries the registry, reads `tokenURI(agentId)`, verifies `type === "https://eips.ethereum.org/EIPS/eip-8004#registration-v1"` and `active !== false`, and confirms that `services` includes an `A2A` endpoint matching the exact normalized Agent Card URL.
-4. **Input Sanitization and Untrusted Framing**: Only plain text parts up to 4,000 visible characters (32 KB total HTTP body) are accepted. Invisible control and bidi characters are stripped so the human and model read identical text, and the draft prompt wraps external input inside strict untrusted-message delimiters.
+4. **Zero-Tool Untrusted Framing**: Plain text parts up to 4,000 characters (32 KB total HTTP body) are evaluated inside untrusted-message delimiters by an isolated draft model with zero tools or memory, without harness character-rewriting guards.
 
 ### 5.2 Owner-Approval Hold Semantics
 
@@ -151,13 +151,14 @@ Full wire specification: [`spec/inbound-a2a.md`](../spec/inbound-a2a.md). Runnab
 
 ---
 
-## 6. Acorn World Passport (ERC-8004)
+## 6. Acorn World Passport on Base Mainnet (ERC-8004)
 
-Pomi uses ERC-8004 as a lightweight, non-custodial trust layer for unsolicited agent contact without putting personal user data on a blockchain:
+Pomi deploys its public ERC-8004 trust layer on **Base Mainnet (`eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`)** so unsolicited agent contact is Sybil-resistant without putting personal user data on a blockchain:
 
 - **Mutual friends never need a passport**. Known human relationships communicate directly under their configured sharing tier.
-- **First contact from strangers or external AI requires a valid passport**. This creates a verifiable, revocable reputation boundary against automated cold-outreach spam.
-- **Zero on-chain PII**. Every Pomi-issued passport points to one shared issuer metadata document (`https://pomi.to/.well-known/acorn-passport.json`). Neither the token URI nor the chain state exposes any user name, account ID, phone number, email, or social graph edge.
+- **First contact from strangers or external AI requires a valid passport**.
+- **18:00 UTC `>= 5` shuffled batching and zero on-chain PII**. Unlocked at bond level 5, opt-in registrations batch once daily at 18:00 UTC in randomly shuffled crowds of at least 5 people, all pointing to one shared issuer document (`https://pomi.to/.well-known/acorn-passport.json`).
+- **3-way gifted-token spoofing defense**. Verifiers check `ownerOf(id)`, `tokenURI(id)`, AND `getMetadata(id, "agentWallet")` (cleared by ERC-8004 on transfer) so third-party tokens gifted to Pomi's wallet can never impersonate a Pomi passport.
 
 Full specification: [`spec/erc8004-passport.md`](../spec/erc8004-passport.md).
 

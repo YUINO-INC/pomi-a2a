@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  BASE_MAINNET_CHAIN_ID,
+  BASE_MAINNET_ERC8004_REGISTRY,
   ERC8004_REGISTRATION_TYPE,
   buildRegistrationDocument,
   parseAgentRegistry,
   verifyBidirectionalRegistration,
+  verifyPomiIssuedPassport,
 } from "../src/erc8004.ts";
 
 const REGISTRY = "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432";
@@ -74,5 +77,58 @@ test("verifyBidirectionalRegistration closes the circle between card URL and on-
       cardUrl: CARD_URL,
     }),
     false,
+  );
+});
+
+test("verifyPomiIssuedPassport enforces 3-way Base Mainnet authenticity and rejects gifted tokens", () => {
+  assert.equal(BASE_MAINNET_CHAIN_ID, 8453);
+  assert.equal(BASE_MAINNET_ERC8004_REGISTRY, REGISTRY.toLowerCase());
+
+  const issuerWallet = "0x1111111111111111111111111111111111111111";
+  const issuerUri = "https://pomi.to/.well-known/acorn-passport.json";
+
+  assert.deepEqual(
+    verifyPomiIssuedPassport({
+      issuerOwner: issuerWallet,
+      expectedIssuerUri: issuerUri,
+      tokenOwner: issuerWallet.toUpperCase().replace("0X", "0x"),
+      tokenUri: issuerUri,
+      agentWalletMetadataHex: issuerWallet.slice(2),
+    }),
+    { ok: true, code: "" },
+  );
+
+  // Gifted token with matching owner and matching URI, but cleared agentWallet on transferFrom -> rejected!
+  assert.deepEqual(
+    verifyPomiIssuedPassport({
+      issuerOwner: issuerWallet,
+      expectedIssuerUri: issuerUri,
+      tokenOwner: issuerWallet,
+      tokenUri: issuerUri,
+      agentWalletMetadataHex: "0x",
+    }),
+    { ok: false, code: "agent_wallet_mismatch" },
+  );
+
+  assert.deepEqual(
+    verifyPomiIssuedPassport({
+      issuerOwner: issuerWallet,
+      expectedIssuerUri: issuerUri,
+      tokenOwner: issuerWallet,
+      tokenUri: "https://impostor.example/.well-known/acorn-passport.json",
+      agentWalletMetadataHex: issuerWallet,
+    }),
+    { ok: false, code: "uri_mismatch" },
+  );
+
+  assert.deepEqual(
+    verifyPomiIssuedPassport({
+      issuerOwner: issuerWallet,
+      expectedIssuerUri: issuerUri,
+      tokenOwner: "0x2222222222222222222222222222222222222222",
+      tokenUri: issuerUri,
+      agentWalletMetadataHex: issuerWallet,
+    }),
+    { ok: false, code: "owner_mismatch" },
   );
 });
