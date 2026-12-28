@@ -1,0 +1,271 @@
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import { test } from "node:test";
+import { createPoppyMerchantServer } from "../examples/poppy-merchant/server.ts";
+import {
+  ReplayCache,
+  buildPoppyDiscovery,
+  createOperatorJwksResolver,
+  createPoppyOperator,
+  generateEs256KeyPair,
+  signCompactJws,
+  verifyPoppyRequest,
+} from "../src/index.ts";
+
+test("Poppy 1.0 two-tier delegation and session signature round-trips and enforces every security check", async () => {
+  const operatorKey = generateEs256KeyPair();
+  const operator = createPoppyOperator({
+    origin: "https://pomi.to",
+    keyPair: operatorKey,
+  });
+  const resolveOperatorKey = (_iss: string, kid: string) =>
+    kid === operatorKey.kid ? operatorKey.publicKey : null;
+  const replay = new ReplayCache(100);
+  const url = "https://merchant.example/poppy/conversations?wait=25";
+  const nowMs = Date.parse("2026-12-28T12:15:00.000Z");
+
+  const headers = operator.signRequest({
+    subject: "sub_opaque_123",
+    audience: "https://merchant.example",
+    method: "POST",
+    url,
+    nowMs,
+  });
+
+  // 1. Valid request succeeds (query string ignored in htu comparison)
+  const ok = await verifyPoppyRequest({
+    headers,
+    method: "POST",
+    url,
+    expectedAudience: "https://merchant.example",
+    resolveOperatorKey,
+    consumeJti: (k, exp) => replay.consume(k, exp, nowMs),
+    nowMs,
+  });
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.equal(ok.session.subject, "sub_opaque_123");
+    assert.equal(ok.session.issuer, "https://pomi.to/api/a2a/poppy/client.json");
+  }
+
+  // 2. Replaying the exact same signed token fails with replay_detected
+  const replayed = await verifyPoppyRequest({
+    headers,
+    method: "POST",
+    url,
+    expectedAudience: "https://merchant.example",
+    resolveOperatorKey,
+    consumeJti: (k, exp) => replay.consume(k, exp, nowMs),
+    nowMs,
+  });
+  assert.equal(replayed.ok, false);
+  if (!replayed.ok) assert.equal(replayed.code, "replay_detected");
+
+  // 3. Wrong method fails
+  const wrongMethod = await verifyPoppyRequest({
+    headers,
+    method: "GET",
+    url,
+    expectedAudience: "https://merchant.example",
+    resolveOperatorKey,
+    nowMs,
+  });
+  assert.equal(wrongMethod.ok, false);
+  if (!wrongMethod.ok) assert.equal(wrongMethod.code, "method_mismatch");
+
+  // 4. Wrong audience fails
+  const wrongAud = await verifyPoppyRequest({
+    headers,
+    method: "POST",
+    url,
+    expectedAudience: "https://other.example",
+    resolveOperatorKey,
+    nowMs,
+  });
+  assert.equal(wrongAud.ok, false);
+  if (!wrongAud.ok) assert.equal(wrongAud.code, "audience_mismatch");
+
+  // 5. Wrong path fails
+  const wrongUrl = await verifyPoppyRequest({
+    headers,
+    method: "POST",
+    url: "https://merchant.example/poppy/other",
+    expectedAudience: "https://merchant.example",
+    resolveOperatorKey,
+    nowMs,
+  });
+  assert.equal(wrongUrl.ok, false);
+  if (!wrongUrl.ok) assert.equal(wrongUrl.code, "url_mismatch");
+
+  // 6. Delegation lifetime > 24h is rejected
+  const delegated = generateEs256KeyPair();
+  const iat = Math.floor(nowMs / 1_000);
+  const overlongDlg = signCompactJws(
+    { typ: "poppy-delegation+jwt", kid: operatorKey.kid },
+    { iss: operator.clientId, cnf: { jwk: delegated.jwk }, iat, exp: iat + 86_401, jti: "dlg_long" },
+    operatorKey.privateKey,
+  );
+  const badSession = signCompactJws(
+    { typ: "poppy-session+jwt", kid: delegated.kid, poppy_dlg: overlongDlg },
+    {
+      iss: operator.clientId,
+      aud: "https://merchant.example",
+      sid: "sid_1",
+      sub: "sub_1",
+      htm: "POST",
+      htu: "https://merchant.example/poppy/conversations",
+      iat,
+      jti: "jti_long",
+    },
+    delegated.privateKey,
+  );
+  const overlongRes = await verifyPoppyRequest({
+    headers: { "poppy-version": "1.0", "poppy-session": badSession },
+    method: "POST",
+    url: "https://merchant.example/poppy/conversations",
+    expectedAudience: "https://merchant.example",
+    resolveOperatorKey,
+    nowMs,
+  });
+  assert.equal(overlongRes.ok, false);
+  if (!overlongRes.ok) assert.equal(overlongRes.code, "invalid_delegation");
+});
+
+test("Poppy 1.0 reference merchant server handles discovery, idempotency, handoff, and subject isolation", async () => {
+  const operatorKey = generateEs256KeyPair();
+  const operator = createPoppyOperator({
+    origin: "https://pomi.to",
+    keyPair: operatorKey,
+  });
+
+  // Start merchant server on ephemeral loopback port
+  let origin = "";
+  const server = createPoppyMerchantServer({
+    organizationName: "Harbour Bistro",
+    origin: "http://127.0.0.1:1",
+    resolveOperatorKey: (_iss, kid) => (kid === operatorKey.kid ? operatorKey.publicKey : null),
+    allowedIssuers: [operator.clientId],
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+
+  origin = `http://127.0.0.1:${port}`;
+  const live = createPoppyMerchantServer({
+    organizationName: "Harbour Bistro",
+    origin,
+    resolveOperatorKey: (_iss, kid) => (kid === operatorKey.kid ? operatorKey.publicKey : null),
+    allowedIssuers: [operator.clientId],
+  });
+  await new Promise<void>((resolve) => live.listen(port, "127.0.0.1", resolve));
+
+  try {
+    // 1. Discovery document matches exact Poppy 1.0 schema
+    const discRes = await fetch(`${origin}/.well-known/poppy.json`);
+    assert.equal(discRes.status, 200);
+    const disc = (await discRes.json()) as ReturnType<typeof buildPoppyDiscovery>;
+    assert.equal(disc.protocol_version, "1.0");
+    assert.equal(disc.organization.domain, `127.0.0.1:${port}`);
+    assert.equal(disc.agent.protocols[0]?.endpoint, `${origin}/poppy/conversations`);
+
+    // 2. Start conversation with signed Poppy headers
+    const startUrl = `${origin}/poppy/conversations`;
+    const firstBody = {
+      id: "req_1",
+      message: { author: { type: "agent" }, text: "Table for 4 on Friday evening?", context: { locale: "en" } },
+    };
+    const startRes = await fetch(startUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...operator.signRequest({ subject: "sub_alice", audience: origin, method: "POST", url: startUrl }),
+      },
+      body: JSON.stringify(firstBody),
+    });
+    assert.equal(startRes.status, 200);
+    const { conversation_id: convId } = (await startRes.json()) as { conversation_id: string };
+    assert.ok(convId.startsWith("conv_"));
+
+    // 3. Idempotent retry with identical request id and text returns the same conversation_id
+    const retryRes = await fetch(startUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...operator.signRequest({ subject: "sub_alice", audience: origin, method: "POST", url: startUrl }),
+      },
+      body: JSON.stringify(firstBody),
+    });
+    assert.equal(retryRes.status, 200);
+    assert.equal(((await retryRes.json()) as { conversation_id: string }).conversation_id, convId);
+
+    // 4. Reusing same request id with different text returns 409 request_id_conflict
+    const conflictRes = await fetch(startUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...operator.signRequest({ subject: "sub_alice", audience: origin, method: "POST", url: startUrl }),
+      },
+      body: JSON.stringify({ id: "req_1", message: { author: { type: "agent" }, text: "Different text" } }),
+    });
+    assert.equal(conflictRes.status, 409);
+
+    // 5. Another subject cannot read Alice's conversation events
+    const eventsUrl = `${origin}/poppy/conversations/${convId}/events?wait=0`;
+    const otherSubRes = await fetch(eventsUrl, {
+      headers: operator.signRequest({ subject: "sub_mallory", audience: origin, method: "GET", url: eventsUrl }),
+    });
+    assert.equal(otherSubRes.status, 404);
+
+    // 6. Send follow-up requesting human staff and poll events with cursor
+    const msgUrl = `${origin}/poppy/conversations/${convId}/messages`;
+    const handoffPost = await fetch(msgUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...operator.signRequest({ subject: "sub_alice", audience: origin, method: "POST", url: msgUrl }),
+      },
+      body: JSON.stringify({ id: "req_2", message: { author: { type: "agent" }, text: "Can I speak with staff?" } }),
+    });
+    assert.equal(handoffPost.status, 200);
+
+    const eventsRes = await fetch(eventsUrl, {
+      headers: operator.signRequest({ subject: "sub_alice", audience: origin, method: "GET", url: eventsUrl }),
+    });
+    assert.equal(eventsRes.status, 200);
+    const page = (await eventsRes.json()) as {
+      events: Array<{ type: string; message?: { author?: { type: string; name?: string } } }>;
+      cursor: string;
+      responder: string;
+      handoff: string;
+    };
+    assert.equal(page.responder, "human");
+    assert.equal(page.handoff, "connected");
+    assert.ok(page.events.some((ev) => ev.type === "message" && ev.message?.author?.type === "human"));
+
+    // Polling again with the returned cursor yields 0 new events
+    const nextUrl = `${origin}/poppy/conversations/${convId}/events?cursor=${page.cursor}&wait=0`;
+    const nextRes = await fetch(nextUrl, {
+      headers: operator.signRequest({ subject: "sub_alice", audience: origin, method: "GET", url: nextUrl }),
+    });
+    assert.equal(nextRes.status, 200);
+    assert.equal(((await nextRes.json()) as { events: unknown[] }).events.length, 0);
+  } finally {
+    await new Promise<void>((resolve) => live.close(() => resolve()));
+  }
+});
+
+test("createOperatorJwksResolver validates origin matching and resolves P-256 keys", async () => {
+  const kp = generateEs256KeyPair();
+  const operator = createPoppyOperator({ origin: "https://pomi.to", keyPair: kp });
+  const mockFetch = (async (input: string | URL) => {
+    const u = String(input);
+    if (u === operator.clientId) return new Response(JSON.stringify(operator.clientDocument), { status: 200 });
+    if (u === operator.jwksUri) return new Response(JSON.stringify(operator.jwks), { status: 200 });
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+
+  const resolver = createOperatorJwksResolver({ fetchFn: mockFetch });
+  const resolved = await resolver(operator.clientId, kp.kid);
+  assert.ok(resolved);
+  assert.equal(await resolver(operator.clientId, "unknown_kid"), null);
+});

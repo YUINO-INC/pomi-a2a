@@ -1,0 +1,38 @@
+{
+  "name": "@pomi/a2a",
+  "version": "1.0.0",
+  "description": "Pomi A2A Open Standard v1.0: zero-dependency TypeScript reference SDK, protocol specs, and multilingual whitepapers.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "homepage": "https://pomi.to/a2a",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/YUINO-INC/pomi-a2a.git"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./jcs": "./src/jcs.ts",
+    "./jws": "./src/jws.ts",
+    "./poppy": "./src/poppy.ts",
+    "./inbound": "./src/inbound.ts",
+    "./erc8004": "./src/erc8004.ts"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "example:poppy": "node examples/poppy-merchant/server.ts",
+    "example:inbound": "node examples/inbound-client/demo.ts"
+  },
+  "keywords": [
+    "a2a",
+    "agent-to-agent",
+    "poppy",
+    "erc-8004",
+    "pomi",
+    "agent-card",
+    "jcs",
+    "es256"
+  ]
+}

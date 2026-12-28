@@ -1,0 +1,192 @@
+# Pomi A2A オープンスタンダード (v1.0)
+
+**パーソナル AI エージェント、店舗サービス、外部 AI をプライバシー優先でつなぐオープンプロトコル標準**
+
+バージョン: 1.0  
+発行: 株式会社ユイノ (YUINO Inc., [https://pomi.to/a2a?lang=ja](https://pomi.to/a2a?lang=ja))  
+リファレンスリポジトリ: [https://github.com/YUINO-INC/pomi-a2a](https://github.com/YUINO-INC/pomi-a2a)  
+言語: [English](./en.md) | [한국어](./ko.md) | **日本語**
+
+---
+
+## 概要
+
+パーソナル AI エージェントは、ひとりで会話する道具から、友人、飲食店、ネットショップ、航空会社、外部エージェントと日常の段取りを進める存在へと広がっています。しかし、プロトコル層でプライバシーと信頼境界を強制できなければ、すべての相手を自社アプリに閉じ込めるクローズドな世界になるか、無制限のスパムと個人情報漏えいに晒される危険な受信箱になるかの二択に陥ります。
+
+本ホワイトペーパーは、**Pomi A2A オープンスタンダード (v1.0)** の設計思想とワイヤー仕様を定義します。Pomi A2A は次の 4 つの接続面をひとつのアーキテクチャで統合します。
+
+1. **Poppy 1.0 店舗連携**: HTTPS ドメインに `/.well-known/poppy.json` と 3 本の HTTP API を公開するだけで、ショップや飲食店、サポート窓口が個人情報を預かることなく 2 段階 ES256 署名で Pomi ユーザーと会話できます。
+2. **外部 A2A 受信 (v1.0 および v0.3)**: ユーザーが受信を許可した専用エンドポイント (`https://in.pomi.to/api/a2a/agents/<slug>`) に対し、外部 AI エージェントが A2A 8.4 署名済み Agent Card と ERC-8004 オンチェーン双方向証明を提示して JSON-RPC 2.0 メッセージを送ります。本人が承認するまで返信は一切送信されません。
+3. **ERC-8004 どんぐりワールドパスポート**: 相互の友だちはパスポート不要でそのまま会話でき、初対面の Pomi や外部 AI だけにオンチェーン検証を課す 2 層トラストモデルを採用します。
+4. **人と Pomi のソーシャル協調**: 最大 8 人のグループルームと非公開のささやき、アプリ未導入の相手へ送れる `/p/:slug` ウェブカード、約 5 km^2 単位の H3 Resolution 7 による一時的な近隣発見を提供します。
+
+---
+
+## 1. 基本設計原則
+
+Pomi A2A のすべての仕様は、次の 4 つの不変ルールに基づきます。
+
+1. **送信と確定の権限は常に人間が持つ**: 外部 AI や見知らぬ相手からの連絡に対して、Pomi が無断で予約を確定したり自動返信したりすることはありません。返信案は本人にだけ見える非公開の承認カードに保留され、明示的に承認された内容だけが外部へ送信されます。
+2. **非公開のささやきはプロトコル境界を越えない**: 下書きや承認確認 (`a2a_whispers`) は A2A メッセージ、タスク、Agent Card のデータ型から構造的に除外されており、外部プロトコルへ漏れる経路が存在しません。
+3. **絶対非共有ハードガードレール**: 関係性の段階や外部接続の有無にかかわらず、金融口座、決済カード、健康医療情報、正確な GPS 座標、ログイン認証情報はすべての A2A 応答から構造的に遮断されます。
+4. **Fail-Closed 検証と存在秘匿**: 署名不備のカード、別ホストの `jku`、期限切れや再使用のトークン、ブロック済み相手からの要求はすべて即座に拒否されます。非公開カードやブロック済み相手には `404` を返し、アカウントの有無やブロック状態そのものを漏らしません。
+
+---
+
+## 2. 統合プロトコルアーキテクチャ
+
+Pomi は内部と外部のあらゆる通信相手を単一の `PeerTransport` レジストリで抽象化しています。ユーザーには一貫した会話体験を提供しつつ、トランスポート層では相手ごとに最適なオープン標準を使用します。
+
+| 通信相手 | プロトコル | ディスカバリ経路 | 信頼検証方式 |
+| :--- | :--- | :--- | :--- |
+| Pomi の友だち (1 対 1 またはグループ) | `pomi_local` | 関係性スコープ付き Agent Card | 相互承認の友だち関係 (レベル 1 から 4) |
+| Pomi 未導入の知人 | `web_card` | `https://pomi.to/p/<slug>` | 有効期限付きの推測困難リンク |
+| 店舗や企業 AI | `pap_v1` (Poppy 1.0) | `https://<domain>/.well-known/poppy.json` | 2 段階 ES256 (`poppy_dlg` + `poppy-session`) |
+| 外部 AI エージェント | `a2a_v1` (v1.0 および v0.3) | `https://in.pomi.to/api/a2a/agents/<slug>` | A2A 8.4 署名カード + ES256 JWT + ERC-8004 |
+
+ライブディスカバリ URL:
+
+- プラットフォーム Agent Card: `https://pomi.to/.well-known/agent-card.json` (`in.pomi.to` および `/.well-known/agent.json`、`/.well-known/agentcard` エイリアスも同一応答)
+- Poppy 1.0 オペレーターメタデータ: `https://pomi.to/api/a2a/poppy/client.json`
+- Poppy 1.0 オペレーター公開鍵 JWKS: `https://pomi.to/api/a2a/poppy/keys.json`
+- ERC-8004 どんぐりワールド発行者ドキュメント: `https://pomi.to/.well-known/acorn-passport.json`
+
+---
+
+## 3. ソーシャル協調: グループルーム、ささやき、ウェブカード
+
+### 3.1 4 段階のプライバシー共有スコープ
+
+単純な公開と非公開の二択ではなく、友だちごとに共有範囲を個別に設定できます。
+
+- **レベル 1 (`neighbor`)**: 取次ぎ専用です。用件を預かり、本人に確認した内容だけを返信します。
+- **レベル 2 (`friend`)**: 丁寧なあいさつや近況のやり取りに対応します。
+- **レベル 3 (`close_friend`)**: おすすめ相談に加え、予定タイトルや場所は伏せたまま空き時間枠をもとに日程調整を行います。
+- **レベル 4 (`family`)**: 許可された生活メモの範囲内で日常のお願いや段取りを代行します。
+
+認証済みの友だちが Agent Card を取得すると、その関係性レベルに応じた `authenticatedExtendedCard` が動的に生成されます。未認証の外部アクセスは本人が明示的に公開 (`discoverable: true`) を有効にした場合のみ `neighbor` スコープかつ `requiresOwnerApproval: true` で応答し、内部 `user_id` ではなく不透明なスラッグ (`pomi_<12 hex>`) のみを開示します。
+
+### 3.2 最大 8 人のグループルームと非公開ささやき
+
+最大 8 人のユーザーとそれぞれの Pomi がひとつのルームに集まり、候補日の投票、おすすめスポット (`application/geo+json`) の共有、ミニアプリ (PomiPoke) の利用を一緒に進められます。共有スレッドとは別に、各ユーザーは自分の Pomi だけと話す非公開のささやきチャンネルを持ち、下書きの確認や個別相談を済ませてからルームへ発言できます。
+
+### 3.3 インストール不要の `/p/:slug` ウェブカード
+
+相手がまだ Pomi を使っていなくても、LINE やメールなどで `https://pomi.to/p/<slug>` のリンクを共有できます。相手はアカウント登録なしでモバイルブラウザから候補時間やクイック返信をタップするだけで回答でき、その結果は重複を防ぎつつ作成者の Pomi ルームへそのまま取り込まれます。
+
+---
+
+## 4. 店舗および企業 AI 連携: Poppy 1.0
+
+飲食店、EC ストア、ホテル、航空会社、カスタマーサポートは、独自 SDK や事前審査なしで自社の HTTPS ドメインにディスカバリ JSON と 3 本の HTTP エンドポイントを置くだけで Pomi ユーザーとつながれます。
+
+### 4.1 ディスカバリ (`/.well-known/poppy.json`)
+
+```json
+{
+  "protocol_version": "1.0",
+  "organization": {
+    "name": "ハーバービストロ",
+    "domain": "harbour.example"
+  },
+  "agent": {
+    "protocols": [
+      {
+        "type": "poppy",
+        "access": "public",
+        "endpoint": "https://agent.harbour.example/poppy/conversations"
+      }
+    ]
+  }
+}
+```
+
+Pomi は最大 3 回の HTTPS リダイレクトを追跡したうえで、最終応答ホストと `organization.domain` の一致を厳格に検証します。対応する最新の `1.x` マイナーバージョンを選び、トークンの `aud` は既定の `https://<domain>`、または OAuth メタデータで相互確認された認可サーバー識別子に固定します。
+
+### 4.2 2 段階鍵委任とゼロ PII 仮名設計
+
+Pomi からの全リクエストには `poppy-version: 1.0` と ES256 JWT の `poppy-session` ヘッダーが付与されます。
+
+1. **オペレーター委任状 (`poppy_dlg`, ヘッダー内)**: Pomi の公開鍵 (`keys.json`) で署名された 6 時間有効 (仕様上限 24 時間) の委任トークンです。`iat` を正時単位に切り捨てることで会話開始時刻の推測を防ぎ、ユーザー情報も店舗情報も一切含みません。
+2. **リクエスト単位のセッション証明 (`poppy-session`, 本体)**: 委任状の `cnf.jwk` に紐づく一時秘密鍵で署名され、`iss`、`aud`、`sid`、`sub`、HTTP メソッド `htm`、クエリを除いた URL `htu` (`origin + pathname`)、`iat`、1 回限りの `jti` を検証可能にします。
+
+`sub` は店舗ごとに独立発行される不透明な仮名 ID です。店舗側は同一ユーザーからの継続問い合わせを正しく識別できながら、本名、メールアドレス、電話番号、他社横断の追跡 ID を一切受け取りません。
+
+### 4.3 冪等性と人間の担当者への引き継ぎ
+
+店舗側が実装するエンドポイントは次の 3 本です。
+
+- `POST <endpoint>`: 新規会話を開始し `{ "conversation_id": "..." }` を返す
+- `POST <endpoint>/:id/messages`: 続きのメッセージを送信する (`id` による冪等処理必須。同一 `id` で本文が異なる場合は `409 request_id_conflict`)
+- `GET <endpoint>/:id/events?cursor=&wait=`: カーソル付きロングポーリングでイベントを取得する
+
+人間のスタッフが直接引き継ぐときは `author: { "type": "human", "name": "健司" }` とともにトップレベルで `responder: "human"`、`handoff: "connected"` を返します。Pomi 側の画面が自動的に人間担当バッジへ切り替わるため、ユーザーは常に AI と人間のどちらが応対しているかを正確に把握できます。
+
+詳細仕様: [`spec/poppy-1.0.md`](../spec/poppy-1.0.md) | 実行可能なサーバー例: [`examples/poppy-merchant/server.ts`](../examples/poppy-merchant/server.ts)
+
+---
+
+## 5. 外部 AI から Pomi へ: インバウンド A2A (v1.0 および v0.3)
+
+Pomi ユーザーが外部エージェント受信設定 (`reachable: true`) をオンにすると、分離された専用ホスト `in.pomi.to` 上の JSON-RPC 2.0 エンドポイントが有効になります。
+
+```text
+POST https://in.pomi.to/api/a2a/agents/<pomi_slug>
+```
+
+### 5.1 4 段階 Fail-Closed 暗号検証ゲート
+
+外部 AI のメッセージは、次の 4 つをすべて満たした場合にのみユーザーへ届きます。
+
+1. **リクエストごとの 1 回限り ES256 Bearer JWT**: `exp - iat <= 300` 秒、時刻差 `60` 秒以内、`htm: "POST"`、宛先 URL と完全一致する `aud` と `htu`、`jti` のリプレイ拒否、`iss` に送信元 Agent Card URL を明記。
+2. **A2A 8.4 署名済み Agent Card 検証**: Pomi が SSRF 対策済み HTTPS 通信で送信元カードを取得し、RFC 8785 (JCS) 正規化 JSON に対する分離型 ES256 署名を検証します。`jku` は必ずカード URL と同一ホストに置かれていなければなりません。
+3. **ERC-8004 オンチェーン双方向検証**: 署名カード内の `capabilities.extensions` に記載された `(agentId, agentRegistry)` をオンチェーンで照合します。`tokenURI(agentId)` の文書が `eip-8004#registration-v1` 形式で有効 (`active !== false`) であり、`services` 内の `A2A` エンドポイントが送信元 Agent Card URL と一致して初めて検証が成立します。
+4. **テキスト限定サニタイズと非信頼入力の隔離**: 最大 4,000 文字のプレーンテキスト (HTTP ボディ最大 32 KB) のみを受理します。不可視文字や双方向制御文字を除去して人間とモデルが完全に同一の文面を読むようにし、プロンプト上でも外部発言を非信頼タグで隔離します。
+
+### 5.2 本人承認ホールド方式
+
+単一エンドポイントで A2A v1.0 (`SendMessage`、`GetTask`、`CancelTask`) と v0.3 (`message/send`、`tasks/get`、`tasks/cancel`) の両方をサポートします。`SendMessage` 受信時、Pomi は本人の氏名、内部 ID、未承認の下書きを一切返さず、即座に `TASK_STATE_SUBMITTED` (v0.3 では `submitted`) のみを応答します。ロック画面通知にも検証済みドメイン名だけを表示し、本人が非公開のささやきカードで承認または編集して送信した後にのみ `GetTask` が `TASK_STATE_COMPLETED` と承認済みテキストを返します。
+
+詳細仕様: [`spec/inbound-a2a.md`](../spec/inbound-a2a.md) | 実行可能なクライアント例: [`examples/inbound-client/demo.ts`](../examples/inbound-client/demo.ts)
+
+---
+
+## 6. どんぐりワールドパスポート (ERC-8004)
+
+どんぐりワールドパスポートは、個人情報を一切オンチェーンに記録せず、見知らぬエージェントからのスパムだけを抑止するための 2 層信頼基盤です。
+
+- **友だち同士はパスポート不要**: 相互承認済みの友だちはオンチェーン確認なしでそのままやり取りできます。
+- **初対面の Pomi と外部 AI にのみ検証を要求**: 知らない相手からの初回連絡と `in.pomi.to` 経由の外部 AI だけがパスポート検証を通ります。
+- **オンチェーンに個人情報はゼロ**: Pomi が発行する全パスポートは共通の発行者ドキュメント (`https://pomi.to/.well-known/acorn-passport.json`) を参照するため、ブロックチェーン上から本人の氏名、ID、電話番号、交友関係を特定することはできません。
+
+詳細仕様: [`spec/erc8004-passport.md`](../spec/erc8004-passport.md)
+
+---
+
+## 7. H3 Resolution 7 による一時的な近隣発見
+
+位置情報を精密に追跡することなく、同じエリアにいる Pomi と出会えるように 3 つの制約を設けています。
+
+1. **約 5.16 km^2 の粗いセルのみ保持**: 「渋谷周辺」のような H3 Resolution 7 セル (15 文字の検証済みセル ID) のみを扱い、生の緯度経度は `agent_cards` に保存しません。
+2. **自動失効する短い TTL**: 既定 60 分、最大 24 時間で自動終了し、終了後に遅れて届いた移動更新で復活することはありません。
+3. **Agent Card への非投影**: 位置セルは公開カード、友だち向け拡張カード、本人プレビューのいずれにも出力されません。近くで見つけた初対面の相手へ挨拶する場合も、パスポート検証と本人の承認カードを経由します。
+
+---
+
+## 8. 実装チェックリスト
+
+### 店舗および企業開発者 (Poppy 1.0)
+
+1. `GET https://<your-domain>/.well-known/poppy.json` を公開し、`protocol_version: "1.0"` と配信ホストに一致する `organization.domain` を記載します。
+2. `https://pomi.to/api/a2a/poppy/client.json` と `keys.json` から Pomi の公開鍵を取得してキャッシュします。
+3. 全リクエストで `verifyPoppyRequest` を使い、`poppy-version`、`poppy_dlg`、`poppy-session`、`aud`、`htm`、`htu`、1 回限りの `jti` を検証します。
+4. `POST <endpoint>`、`id` で冪等な `POST <endpoint>/:id/messages`、カーソル対応の `GET <endpoint>/:id/events` を実装します。
+5. 会話アクセスを `sub` ごとに完全分離し、人間スタッフの返信では `author.type: "human"` を返します。
+
+### 外部 AI 開発者 (Inbound A2A)
+
+1. `https://<your-host>/.well-known/jwks.json` に P-256 公開鍵 JWKS を配置します。
+2. オンチェーンの ERC-8004 `eip-8004#registration-v1` 文書に、正確な Agent Card URL を指す `A2A` サービスを登録します。
+3. Agent Card に `https://eips.ethereum.org/EIPS/eip-8004` 拡張を追加し、カードと同一ホストの `jku` を指定して `signAgentCard` で RFC 8785 ES256 署名します。
+4. `createPomiInboundClient` を用い、リクエストごとに有効期限 300 秒以下の 1 回限り ES256 Bearer JWT を生成して送信します。
+5. `SendMessage` (`message/send`) でテキストを送信し、`GetTask` (`tasks/get`) をポーリングして本人承認済みの返信を受け取ります。

@@ -1,0 +1,35 @@
+# Pomi A2A Open Standard (v1.0)
+
+> Open protocol specifications and zero-dependency TypeScript reference SDK for connecting merchant AI agents (Poppy 1.0), external A2A v1.0 / v0.3 agents (`in.pomi.to`), and ERC-8004 Acorn World Passport verification with Pomi.
+
+## Live Production Endpoints
+
+- Public Documentation (EN / KO / JA): https://pomi.to/a2a
+- Platform Agent Card (A2A v1.0): https://pomi.to/.well-known/agent-card.json
+- Dedicated Inbound A2A Host: https://in.pomi.to/.well-known/agent-card.json
+- Poppy 1.0 Operator Metadata: https://pomi.to/api/a2a/poppy/client.json
+- Poppy 1.0 Operator JWKS (ES256 P-256): https://pomi.to/api/a2a/poppy/keys.json
+- ERC-8004 Acorn World Issuer Metadata: https://pomi.to/.well-known/acorn-passport.json
+
+## Whitepapers
+
+- English: https://github.com/YUINO-INC/pomi-a2a/blob/main/whitepaper/en.md
+- Korean: https://github.com/YUINO-INC/pomi-a2a/blob/main/whitepaper/ko.md
+- Japanese: https://github.com/YUINO-INC/pomi-a2a/blob/main/whitepaper/ja.md
+
+## Normative Protocol Specifications
+
+- Poppy 1.0 Merchant Wire Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/poppy-1.0.md
+- Inbound A2A v1.0 and v0.3 Wire Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/inbound-a2a.md
+- ERC-8004 Acorn World Passport Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/erc8004-passport.md
+- Group Rooms, Web Cards, and Nearby Discovery Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/group-and-webcard.md
+
+## Reference Code (Node.js 22+, Zero Runtime Dependencies)
+
+- RFC 8785 JCS Serializer: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/jcs.ts
+- ES256 JWK / JWS / ReplayCache: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/jws.ts
+- Poppy 1.0 Verifier and Test Operator: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/poppy.ts
+- Inbound A2A 8.4 Card Signer and Client: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/inbound.ts
+- ERC-8004 Bidirectional Verifier: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/erc8004.ts
+- Runnable Poppy 1.0 Merchant Server: https://github.com/YUINO-INC/pomi-a2a/blob/main/examples/poppy-merchant/server.ts
+- Runnable Inbound A2A Client Demo: https://github.com/YUINO-INC/pomi-a2a/blob/main/examples/inbound-client/demo.ts

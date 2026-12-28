@@ -1,0 +1,192 @@
+# Pomi A2A 오픈 스탠다드 (v1.0)
+
+**개인 AI 에이전트, 기업 서비스, 외부 AI를 프라이버시 우선 원칙으로 연결하는 개방형 프로토콜 표준**
+
+버전: 1.0  
+발행: 주식회사 유이노 (YUINO Inc., [https://pomi.to/a2a?lang=ko](https://pomi.to/a2a?lang=ko))  
+레퍼런스 리포지토리: [https://github.com/YUINO-INC/pomi-a2a](https://github.com/YUINO-INC/pomi-a2a)  
+언어: [English](./en.md) | **한국어** | [日本語](./ja.md)
+
+---
+
+## 요약
+
+개인 AI 에이전트는 이제 혼자 묻고 답하는 도구를 넘어 친구, 식당, 쇼핑몰, 항공사, 외부 에이전트와 일상을 조율하는 단계로 넘어가고 있습니다. 하지만 프라이버시와 신뢰 경계를 프로토콜 수준에서 강제하지 않으면 두 가지 극단으로 무너집니다. 모든 상대방을 하나의 앱에 가두는 폐쇄형 생태계가 되거나, 검증 없는 스팸과 개인정보 유출이 쏟아지는 무방비 수신함이 됩니다.
+
+이 백서는 **Pomi A2A 오픈 스탠다드 (v1.0)** 의 전체 설계와 와이어 규격을 정의합니다. Pomi A2A는 다음 네 가지 연결 면을 하나의 아키텍처로 통합합니다.
+
+1. **Poppy 1.0 기업 및 매장 연동**: HTTPS 도메인에 `/.well-known/poppy.json`과 HTTP 엔드포인트 3개만 공개하면 어떤 커머스, 레스토랑, 고객센터 AI도 개인정보 노출 없이 2단계 ES256 서명으로 포미 사용자와 대화할 수 있습니다.
+2. **외부 A2A 수신 (v1.0 및 v0.3)**: 사용자가 수신을 허용한 개인 주소(`https://in.pomi.to/api/a2a/agents/<slug>`)로 외부 AI가 A2A 8.4 서명 카드와 ERC-8004 온체인 양방향 증명을 제시해 JSON-RPC 2.0 메시지를 보냅니다. 모든 답장은 사용자의 명시적 승인 없이는 절대 전송되지 않습니다.
+3. **ERC-8004 도토리월드 여권**: 서로 수락한 친구는 여권 없이 즉시 소통하고, 처음 접촉하는 낯선 포미나 외부 AI만 온체인 여권 검증을 거치는 2계층 신뢰 모델을 적용합니다.
+4. **사람과 포미의 소셜 협업 레이어**: 최대 8명 단톡방과 비공개 귓속말, 앱 미설치 지인을 위한 `/p/:slug` 웹 카드, 약 5 km^2 단위 H3 Resolution 7 기반 단기 동네 발견을 제공합니다.
+
+---
+
+## 1. 핵심 설계 원칙
+
+Pomi A2A의 모든 프로토콜 규칙은 네 가지 불변 원칙에서 출발합니다.
+
+1. **최종 전송 결정권은 항상 사람에게 있습니다**: 외부 AI나 모르는 상대방의 메시지에 포미가 임의로 약속을 확정하거나 답장을 내보내지 않습니다. 초안은 오직 주인만 보는 비공개 귓속말 승인 카드에 머무르며, 사용자가 직접 승인할 때만 응답이 나갑니다.
+2. **비공개 귓속말은 프로토콜 경계를 넘지 못합니다**: 내부 추론, 답장 초안, 승인 요청 카드(`a2a_whispers`)는 A2A 메시지, 태스크, Agent Card 스키마 자체에서 구조적으로 분리되어 외부로 유출될 경로가 없습니다.
+3. **절대 공유 금지 하드 가드레일**: 친구 관계 단계나 외부 연동 여부와 무관하게 금융 계좌, 결제 카드, 건강 및 의료 기록, 정밀 GPS 좌표, 사이트 로그인 자격증명은 모든 A2A 응답에서 원천 차단됩니다.
+4. **Fail-Closed 검증과 존재 은닉**: 서명 없는 카드, 다른 호스트의 `jku` 키 주소, 만료되거나 재사용된 토큰, 차단된 상대방 요청은 모두 예외 없이 거절됩니다. 비공개 카드나 차단된 대상에는 `404`를 반환해 계정 존재 여부나 차단 사실 자체를 드러내지 않습니다.
+
+---
+
+## 2. 통합 프로토콜 아키텍처
+
+포미는 내부와 외부의 모든 대화 상대를 단일 `PeerTransport` 레지스트리로 추상화합니다. 사용자는 하나의 일관된 대화방 UX를 경험하지만, 전송 계층에서는 각 경계에 맞는 개방형 표준 프로토콜이 동작합니다.
+
+| 대화 상대 | 프로토콜 | 디스커버리 경로 | 신뢰 검증 방식 |
+| :--- | :--- | :--- | :--- |
+| 포미 친구 (1:1 및 단톡방) | `pomi_local` | 관계 범위별 Agent Card | 상호 친구 수락 (1단계부터 4단계) |
+| 포미 미설치 지인 | `web_card` | `https://pomi.to/p/<slug>` | 만료 시간이 지정된 일회성 링크 |
+| 기업 및 매장 AI | `pap_v1` (Poppy 1.0) | `https://<domain>/.well-known/poppy.json` | 2단계 ES256 (`poppy_dlg` + `poppy-session`) |
+| 외부 AI 에이전트 | `a2a_v1` (v1.0 및 v0.3) | `https://in.pomi.to/api/a2a/agents/<slug>` | A2A 8.4 서명 카드 + ES256 JWT + ERC-8004 |
+
+라이브 디스커버리 엔드포인트:
+
+- 플랫폼 Agent Card: `https://pomi.to/.well-known/agent-card.json` (`in.pomi.to` 및 `/.well-known/agent.json`, `/.well-known/agentcard` 별칭 동일 지원)
+- Poppy 1.0 오퍼레이터 메타데이터: `https://pomi.to/api/a2a/poppy/client.json`
+- Poppy 1.0 오퍼레이터 공개키 JWKS: `https://pomi.to/api/a2a/poppy/keys.json`
+- ERC-8004 도토리월드 발급자 문서: `https://pomi.to/.well-known/acorn-passport.json`
+
+---
+
+## 3. 소셜 협업: 단톡방, 비공개 귓속말, 웹 카드
+
+### 3.1 4단계 관계별 프라이버시 범위
+
+단순 공개 또는 비공개 대신, 사용자는 친구마다 서로 다른 공유 수준을 지정할 수 있습니다.
+
+- **1단계 (`neighbor`, 이웃)**: 전달 전용입니다. 포미가 내용을 정리해 주인에게 먼저 묻고, 확인된 답변만 전달합니다.
+- **2단계 (`friend`, 친구)**: 부드러운 안부와 가벼운 근황 인사를 나눕니다.
+- **3단계 (`close_friend`, 가까운 친구)**: 맛집 및 취향 추천, 캘린더 세부 제목이나 장소는 가린 채 가능 여부와 빈 시간대 조율을 지원합니다.
+- **4단계 (`family`, 가족)**: 허용된 생활 메모 범위 안에서 일상 부탁과 공동 일정을 조율합니다.
+
+인증된 친구가 상대방의 Agent Card를 조회하면 해당 단계에 맞춘 `authenticatedExtendedCard`가 동적으로 투영됩니다. 비인증 외부 조회는 사용자가 직접 공개(`discoverable: true`)를 켠 경우에만 `neighbor` 범위와 `requiresOwnerApproval: true` 조건으로 응답하며, 내부 `user_id` 대신 불투명 슬러그(`pomi_<12 hex>`)만 노출합니다.
+
+### 3.2 최대 8명 단톡방과 귓속말 분리
+
+최대 8명의 사람과 각자의 포미가 한 방에서 날짜를 맞추고, 장소(`application/geo+json`)에 반응하며, 투표나 미니앱(PomiPoke)을 함께 공유할 수 있습니다. 공용 대화 흐름과 별개로 각 사용자는 방 안에서 자기 포미와만 나누는 비공개 귓속말 채널을 유지해 초안을 다듬거나 개인 질문을 처리한 뒤 공용 방에 보낼 수 있습니다.
+
+### 3.3 앱 설치 없는 `/p/:slug` 웹 카드
+
+상대방이 포미를 아직 쓰지 않더라도 LINE, 카카오톡, 문자 등으로 `https://pomi.to/p/<slug>` 링크를 보낼 수 있습니다. 받는 사람은 로그인이나 설치 없이 모바일 브라우저에서 빠른 답변 칩이나 가능한 시간대를 한 번 눌러 응답할 수 있으며, 그 답변은 중복 없이 생성자의 포미 대화방으로 바로 연결됩니다.
+
+---
+
+## 4. 기업 및 매장 연동: Poppy 1.0
+
+커머스, 레스토랑, 호텔, 항공사, 고객센터는 별도 제휴 심사나 독점 SDK 없이 자체 HTTPS 도메인에 디스커버리 문서 하나와 HTTP API 3개만 구현하면 포미 사용자와 즉시 연결됩니다.
+
+### 4.1 디스커버리 (`/.well-known/poppy.json`)
+
+```json
+{
+  "protocol_version": "1.0",
+  "organization": {
+    "name": "하버 비스트로",
+    "domain": "harbour.example"
+  },
+  "agent": {
+    "protocols": [
+      {
+        "type": "poppy",
+        "access": "public",
+        "endpoint": "https://agent.harbour.example/poppy/conversations"
+      }
+    ]
+  }
+}
+```
+
+포미는 최대 3회 HTTPS 리다이렉트를 따라간 뒤 최종 응답 호스트와 `organization.domain`이 정확히 일치하는지 검증합니다. 지원되는 가장 높은 `1.x` 마이너 버전을 선택하며, `aud` 식별자는 기본값 `https://<domain>` 또는 `/.well-known/oauth-protected-resource`와 `/.well-known/oauth-authorization-server` 양쪽에서 상호 검증된 OAuth 발급자 URL로 고정됩니다.
+
+### 4.2 2단계 키 위임과 제로 PII 가명화
+
+포미가 기업 엔드포인트로 보내는 모든 요청에는 `poppy-version: 1.0`과 ES256 JWT `poppy-session` 헤더가 포함됩니다.
+
+1. **오퍼레이터 위임장 (`poppy_dlg`, 헤더 내장)**: 포미 오퍼레이터 키(`keys.json`)로 서명된 6시간 수명(프로토콜 상한 24시간)의 위임장입니다. `iat`를 정시 단위로 내림 처리해 사용자의 대화 시작 시각을 추정할 수 없게 하며, 사용자나 기업 식별자를 전혀 담지 않습니다.
+2. **요청별 세션 증명 (`poppy-session`, 본문)**: 위임장의 `cnf.jwk`에 바인딩된 단기 개인키로 서명됩니다. `iss`, `aud`, `sid`, `sub`, HTTP 메서드 `htm`, 쿼리를 제거한 URL `htu`(`origin + pathname`), `iat`, 1회용 `jti`를 포함합니다.
+
+`sub` 값은 기업별로 독립 생성되는 불투명 가명 식별자입니다. 기업은 동일 고객의 재문의를 연속적으로 응대하면서도 사용자의 실명, 이메일, 전화번호, 타 서비스 추적 ID를 전혀 알 수 없습니다.
+
+### 4.3 멱등성과 사람 상담원 전환
+
+기업 서버는 다음 3개 엔드포인트를 구현합니다.
+
+- `POST <endpoint>`: 새 대화를 열고 `{ "conversation_id": "..." }` 반환
+- `POST <endpoint>/:id/messages`: 후속 메시지 전송 (`id` 기준 멱등 처리 필수, 같은 `id`에 다른 본문이 오면 `409 request_id_conflict` 반환)
+- `GET <endpoint>/:id/events?cursor=&wait=`: 커서 기반 롱폴링으로 이벤트 수신
+
+AI가 아닌 매장 직원이나 사람 상담원이 직접 응대할 때는 `author: { "type": "human", "name": "김민수" }`와 함께 최상위 `responder: "human"`, `handoff: "connected"`를 반환합니다. 포미 앱은 즉시 사람 상담원 배지로 전환해 사용자가 현재 AI와 대화 중인지 사람과 대화 중인지 명확히 인지하도록 안내합니다.
+
+상세 규격: [`spec/poppy-1.0.md`](../spec/poppy-1.0.md) | 실행 가능한 서버 예제: [`examples/poppy-merchant/server.ts`](../examples/poppy-merchant/server.ts)
+
+---
+
+## 5. 외부 AI에서 포미로: 인바운드 A2A (v1.0 및 v0.3)
+
+포미 사용자가 외부 에이전트 수신 스위치(`reachable: true`)를 켜면 격리된 전용 호스트 `in.pomi.to`에 개인 JSON-RPC 2.0 수신 주소가 열립니다.
+
+```text
+POST https://in.pomi.to/api/a2a/agents/<pomi_slug>
+```
+
+### 5.1 4단계 Fail-Closed 암호화 게이트
+
+외부 AI 요청은 다음 4단계를 모두 통과해야만 사용자 대화방에 도달합니다.
+
+1. **요청별 1회용 ES256 Bearer JWT**: `exp - iat <= 300`초, 시각 오차 `60`초 이내, `htm: "POST"`, 정확한 `aud` 및 `htu` 일치, `jti` 1회 사용 검증, `iss`에 발신 Agent Card URL 명시.
+2. **A2A 8.4 서명 Agent Card 검증**: 포미가 SSRF 방어 HTTPS 클라이언트로 발신자 카드를 조회하고 RFC 8785 (JCS) 정규화 JSON 위에서 분리형 ES256 서명을 검증합니다. 서명 헤더의 `jku`는 반드시 카드 URL과 정확히 같은 `host`에 있어야 합니다.
+3. **ERC-8004 온체인 양방향 증명**: 서명된 카드의 `capabilities.extensions`에 선언된 `(agentId, agentRegistry)`를 온체인 레지스트리에서 조회합니다. `tokenURI(agentId)` 문서가 `eip-8004#registration-v1` 형식이고 활성 상태이며, `services`의 `A2A` 엔드포인트가 발신 Agent Card URL과 정확히 일치해야 고리가 닫힙니다.
+4. **텍스트 전용 정제와 비신뢰 입력 격리**: 최대 4,000자 텍스트(HTTP 본문 최대 32 KB)만 허용하며, 비가시 문자와 양방향 제어 문자를 제거해 사람과 모델이 정확히 동일한 텍스트를 읽게 합니다. 외부 입력은 모델 프롬프트에서 비신뢰 경계 태그로 감싸집니다.
+
+### 5.2 승인 대기(Hold) 응답 모델
+
+동일한 엔드포인트에서 A2A v1.0(`SendMessage`, `GetTask`, `CancelTask`)과 v0.3(`message/send`, `tasks/get`, `tasks/cancel`)을 모두 지원합니다. `SendMessage` 호출 시 포미는 사용자 이름, 내부 ID, 미승인 초안을 전혀 노출하지 않고 즉시 `TASK_STATE_SUBMITTED`(v0.3에서는 `submitted`)만 반환합니다. 잠금화면 푸시에도 검증된 외부 도메인만 안내하며, 주인이 비공개 귓속말에서 답장을 승인하거나 수정해 전송한 이후부터 `GetTask`가 `TASK_STATE_COMPLETED`와 승인된 `artifacts`를 반환합니다.
+
+상세 규격: [`spec/inbound-a2a.md`](../spec/inbound-a2a.md) | 실행 가능한 클라이언트 예제: [`examples/inbound-client/demo.ts`](../examples/inbound-client/demo.ts)
+
+---
+
+## 6. 도토리월드 여권 (ERC-8004)
+
+도토리월드 여권은 개인정보를 블록체인에 올리지 않으면서도 낯선 에이전트 간 스팸을 차단하는 2계층 신뢰 장치입니다.
+
+- **서로 아는 친구에게는 마찰 0**: 상호 수락된 친구 관계는 여권 없이 바로 대화합니다.
+- **낯선 첫 연락과 외부 AI에만 여권 요구**: 처음 말을 거는 낯선 포미와 `in.pomi.to` 외부 에이전트만 온체인 여권을 검증합니다.
+- **온체인 제로 PII**: 포미가 발급한 모든 여권은 단일 공용 발급자 문서(`https://pomi.to/.well-known/acorn-passport.json`)를 가리키므로, 체인 기록만으로는 누구의 계정인지, 어떤 친구 관계인지 전혀 역추적할 수 없습니다.
+
+상세 규격: [`spec/erc8004-passport.md`](../spec/erc8004-passport.md)
+
+---
+
+## 7. H3 Resolution 7 기반 단기 동네 발견
+
+사용자가 원할 때만 같은 동네의 포미를 발견할 수 있도록 위치 프라이버시를 구조적으로 제한합니다.
+
+1. **약 5.16 km^2 거친 셀 단위만 저장**: 성수동이나 시부야 주변 수준의 H3 Resolution 7 셀(15자리 검증 문자열)만 허용하며, 정밀 위도 및 경도는 `agent_cards`에 저장하지 않습니다.
+2. **짧은 자동 만료(TTL)**: 기본 60분, 최대 24시간 뒤 자동 소멸하며 만료 이후에는 지연된 이동 신호로 다시 살아나지 않습니다.
+3. **Agent Card 비노출**: 위치 정보는 공개 카드, 친구 확장 카드, 본인 미리보기 카드 어디에도 포함되지 않습니다. 근처의 낯선 포미에게 첫 인사를 보낼 때도 여권 검증과 상대방 승인 카드를 반드시 거칩니다.
+
+---
+
+## 8. 연동 체크리스트
+
+### 기업 및 매장 개발자 (Poppy 1.0)
+
+1. `GET https://<your-domain>/.well-known/poppy.json`에 `protocol_version: "1.0"`과 응답 호스트와 일치하는 `organization.domain`을 게시합니다.
+2. `https://pomi.to/api/a2a/poppy/client.json`과 `keys.json`에서 포미 오퍼레이터 공개키를 조회하고 캐시합니다.
+3. 모든 요청에서 `verifyPoppyRequest`로 `poppy-version`, `poppy_dlg`, `poppy-session`, `aud`, `htm`, `htu`, 1회용 `jti`를 검증합니다.
+4. `POST <endpoint>`, `id` 멱등 `POST <endpoint>/:id/messages`, 커서 기반 `GET <endpoint>/:id/events`를 구현합니다.
+5. 모든 대화 접근을 `sub` 단위로 격리하고, 사람 상담원이 답할 때는 `author.type: "human"`을 반환합니다.
+
+### 외부 AI 에이전트 개발자 (Inbound A2A)
+
+1. `https://<your-host>/.well-known/jwks.json`에 P-256 공개키 JWKS를 호스팅합니다.
+2. 온체인 ERC-8004 `eip-8004#registration-v1` 문서의 `A2A` 서비스 엔드포인트를 본인의 정확한 Agent Card URL로 등록합니다.
+3. Agent Card에 `https://eips.ethereum.org/EIPS/eip-8004` 확장을 넣고 카드와 동일 호스트의 `jku`를 지정해 `signAgentCard`로 RFC 8785 ES256 서명합니다.
+4. `createPomiInboundClient`로 매 요청마다 수명 300초 이하의 1회용 ES256 Bearer JWT를 발급해 전송합니다.
+5. `SendMessage`(`message/send`)로 텍스트 메시지를 보낸 뒤 `GetTask`(`tasks/get`)를 폴링해 사용자가 승인한 답장을 수신합니다.
