@@ -322,18 +322,66 @@ export function parseCompactJws(compact: string): ParsedJws | null {
   return new CompactJws(header, payload, rawPayload, signingInput, signature);
 }
 
-/** Bounded in-memory replay cache keyed by single-use `jti` values. */
-export class ReplayCache {
+export interface ReplayStore {
+  consume(key: string, expiresAtMs: number, nowMs?: number): boolean;
+  prune(nowMs?: number): number;
+  count(): number;
+}
+
+const DEFAULT_REPLAY_CACHE_MAX_ENTRIES = 10_000;
+const MIN_REPLAY_CACHE_MAX_ENTRIES = 16;
+
+/**
+ * Bounded, fail-closed in-memory replay cache keyed by single-use `jti` values.
+ * Never evicts unexpired entries when full; new tokens are rejected until expired entries clear.
+ */
+export class ReplayCache implements ReplayStore {
   private readonly entries: Map<string, number>;
   private readonly maxEntries: number;
 
-  constructor(maxEntries = 10_000) {
+  constructor(maxEntries = DEFAULT_REPLAY_CACHE_MAX_ENTRIES) {
     this.entries = new Map<string, number>();
-    this.maxEntries = maxEntries < 16 ? 16 : maxEntries;
+    if (!Number.isFinite(maxEntries)) {
+      this.maxEntries =
+        maxEntries === Number.NEGATIVE_INFINITY
+          ? MIN_REPLAY_CACHE_MAX_ENTRIES
+          : DEFAULT_REPLAY_CACHE_MAX_ENTRIES;
+    } else {
+      const floored = Math.floor(maxEntries);
+      this.maxEntries = floored < MIN_REPLAY_CACHE_MAX_ENTRIES ? MIN_REPLAY_CACHE_MAX_ENTRIES : floored;
+    }
   }
 
-  /** Records a unique key until `expiresAtMs`. Returns false if the key was already seen and not yet expired. */
+  /** Removes all expired entries (`exp <= nowMs`) and returns how many were pruned. */
+  prune(nowMs = Date.now()): number {
+    if (!Number.isFinite(nowMs)) {
+      return 0;
+    }
+    let removed = 0;
+    for (const [k, exp] of this.entries) {
+      if (exp <= nowMs) {
+        this.entries.delete(k);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  /**
+   * Records a unique key until `expiresAtMs`.
+   * Returns `false` if inputs are invalid or already expired, if the key is already active (`existing > nowMs`),
+   * or if the cache is full of unexpired entries (fail-closed).
+   */
   consume(key: string, expiresAtMs: number, nowMs = Date.now()): boolean {
+    if (
+      typeof key !== "string" ||
+      !key ||
+      !Number.isFinite(expiresAtMs) ||
+      !Number.isFinite(nowMs) ||
+      expiresAtMs <= nowMs
+    ) {
+      return false;
+    }
     const existing = this.entries.get(key);
     if (existing !== undefined) {
       if (existing > nowMs) {
@@ -342,19 +390,9 @@ export class ReplayCache {
       this.entries.delete(key);
     }
     if (this.entries.size >= this.maxEntries) {
-      for (const [k, exp] of this.entries) {
-        if (exp <= nowMs) {
-          this.entries.delete(k);
-        }
-        if (this.entries.size < this.maxEntries) {
-          break;
-        }
-      }
+      this.prune(nowMs);
       if (this.entries.size >= this.maxEntries) {
-        const oldest = this.entries.keys().next().value;
-        if (oldest !== undefined) {
-          this.entries.delete(oldest);
-        }
+        return false;
       }
     }
     this.entries.set(key, expiresAtMs);
