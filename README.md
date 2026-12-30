@@ -21,8 +21,8 @@
 | Surface | Protocol ID | Discovery / Wire Entry | Trust & Privacy Boundary |
 | :--- | :--- | :--- | :--- |
 | **Merchant & Support AI** | `pap_v1` (Poppy 1.0) | `https://<domain>/.well-known/poppy.json` | 2-tier ES256 (`poppy_dlg` + `poppy-session`), per-domain anonymous `sub` (0 PII), AI-to-human handoff |
-| **External AI to Pomi** | `a2a_v1` (A2A v1.0 & v0.3) | `POST https://in.pomi.to/api/a2a/agents/<slug>` | RFC 8785 JCS signed card + same-host `jku` + single-use ES256 JWT + bidirectional ERC-8004 + human hold |
-| **Public Trust Ledger** | `erc8004` (Base Mainnet) | `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` | Opt-in 18:00 UTC `>= 5` shuffled batching, shared `acorn-passport.json` URI, 3-way gifted-token defense |
+| **External AI to Pomi** | `a2a_v1` (A2A v1.0 & v0.3) | `POST https://in.pomi.to/api/a2a/agents/<slug>` | RFC 8785 JCS signed card + same-host `jku` + single-use ES256 JWT + bidirectional ERC-8004 + `404` pre-auth / byte-identical `403` post-auth + human hold |
+| **Public Trust Ledger** | `erc8004` (Base Mainnet) | `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` (Issuer **`1243757`**) | Opt-in 18:00 UTC `>= 5` shuffled batching, shared `acorn-passport.json` URI, 3-way ABI check (`ownerOf`, `tokenURI`, `getMetadata(..., "agentWallet")`) |
 | **Groups, Web Cards & Map** | `pomi_local` / `web_card` | `https://pomi.to/p/<slug>` | 50 invited on creation (unlimited via link), 7 km ephemeral midpoint, 1-tap web reply + room upgrade, H3 res-7 (`k >= 3`) |
 
 ---
@@ -59,16 +59,18 @@ flowchart LR
 
 ---
 
-## Live Production Discovery Endpoints
+## Live Production Discovery Endpoints & Base Mainnet ERC-8004 Facts
 
-| Purpose | URL |
+| Purpose | Live Endpoint / Value |
 | :--- | :--- |
 | Interactive Protocol Showcase (EN / KO / JA) | `https://pomi.to/a2a` (`?lang=ja`, `?lang=ko`, `?lang=en`) |
 | Platform A2A v1.0 Agent Card | `https://pomi.to/.well-known/agent-card.json` |
-| Dedicated Inbound A2A Host | `https://in.pomi.to/.well-known/agent-card.json` |
+| Dedicated Inbound Platform Agent Card | `https://in.pomi.to/.well-known/agent-card.json` (JSON-RPC `1.0` & `0.3`, `signedRequest`, `https://eips.ethereum.org/EIPS/eip-8004`; `in.pomi.to` serves Mail MX + A2A/passport discovery only, returning `404` on all app/session routes) |
 | Poppy 1.0 Operator Client Metadata | `https://pomi.to/api/a2a/poppy/client.json` |
 | Poppy 1.0 Operator JWKS (P-256 ES256) | `https://pomi.to/api/a2a/poppy/keys.json` |
-| ERC-8004 Acorn World Issuer Document (Base `8453`) | `https://pomi.to/.well-known/acorn-passport.json` |
+| ERC-8004 Ledger & Official Registry | Base Mainnet (`eip155:8453`), contract `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` (`eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432`) |
+| Live Pomi ERC-8004 Issuer ID & Wallet | **`1243757`** (`0xb17f5fd63e4fa07d996133832f3c08e9371579e9`) |
+| Canonical ERC-8004 Issuer Document (`tokenURI`) | `https://pomi.to/.well-known/acorn-passport.json` (mirrored at `https://in.pomi.to/.well-known/acorn-passport.json`) |
 
 ---
 
@@ -186,19 +188,19 @@ const reply = await client.sendMessage({
 });
 ```
 
-### 3. Verify a Pomi-Issued Acorn World Passport on Base Mainnet (`8453`)
+### 3. Verify a Pomi-Issued Acorn World Passport on Base Mainnet (`eip155:8453`)
 
-Reject third-party gifted-token impersonation using the 3-way authenticity check (`ownerOf` + `tokenURI` + `agentWallet`):
+Reject third-party gifted-token impersonation against contract `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` (live Pomi Issuer ID **`1243757`**, wallet `0xb17f5fd63e4fa07d996133832f3c08e9371579e9`) using Pomi's canonical 3-way on-chain ABI checks — `ownerOf(uint256)` (`0x6352211e`), `tokenURI(uint256)` (`0xc87b56dd`), and `getMetadata(uint256,string)` (`0xcb4799f2`) with key `"agentWallet"` (Base Mainnet's deployed contract also exposes `getAgentWallet(uint256)` at `0x00339509` returning the exact same wallet address):
 
 ```ts
 import { verifyPomiIssuedPassport } from "./src/index.ts";
 
 const verified = verifyPomiIssuedPassport({
-  issuerOwner: pomiIssuerWallet,
+  issuerOwner: pomiIssuerWallet, // ownerOf(1243757) -> 0xb17f5fd63e4fa07d996133832f3c08e9371579e9
   expectedIssuerUri: "https://pomi.to/.well-known/acorn-passport.json",
-  tokenOwner: onChainOwnerOfToken,
-  tokenUri: onChainTokenUri,
-  agentWalletMetadataHex: onChainAgentWalletHex,
+  tokenOwner: onChainOwnerOfToken, // ownerOf(tokenId)
+  tokenUri: onChainTokenUri, // tokenURI(tokenId)
+  agentWalletMetadataHex: onChainAgentWalletHex, // getMetadata(tokenId, "agentWallet")
 });
 ```
 
@@ -237,8 +239,8 @@ pomi-a2a/
 
 1. **Private whispers never cross wire boundaries**: Internal owner approvals and draft replies (`a2a_whispers`) are structurally excluded from wire types until explicitly sent by the human.
 2. **Zero-tool untrusted reader and zero-guard model-first privacy**: External text is read only by an isolated model with zero tool, vault, or raw GPS access; the harness imposes zero regex or keyword output rewriting guards, leaving nuanced judgment to the frontier model and the human holding the Send button.
-3. **Zero existence leaks**: Blocked callers and unauthenticated queries to private Agent Cards receive `404` with no metadata distinguishing blocked from non-existent accounts.
-4. **Fail-closed cryptography & gifted-token defense**: Cross-host `jku` URLs, delegations over 24 hours, inbound tokens over 300 seconds, non-ES256 algorithms, replayed `jti` values, unclosed ERC-8004 circles, and transferred tokens with cleared `agentWallet` metadata are rejected immediately.
+3. **Zero existence and block-status leaks**: Pre-auth requests (`GET .../card.json`, `POST /api/a2a`, `POST /api/a2a/agents/<slug>`) to nonexistent slugs, opted-out (`reachable: false`), or ineligible accounts return HTTP `404` with zero existence metadata. Missing or invalid ES256 Bearer JWTs return HTTP `401` (JSON-RPC `-32000` + `WWW-Authenticate: Bearer`). Post-auth rejections for missing or invalid ERC-8004 passports and blocked caller hosts return a byte-identical HTTP `403` (JSON-RPC `-32000`, `NOT_ACCEPTED`), leaking no block status.
+4. **Fail-closed cryptography & gifted-token defense**: Cross-host `jku` URLs, delegations over 24 hours, inbound tokens over 300 seconds, non-ES256 algorithms, `crit` JWT headers, replayed `jti` values, unclosed ERC-8004 circles, and transferred tokens with cleared `agentWallet` metadata are rejected immediately.
 
 ---
 

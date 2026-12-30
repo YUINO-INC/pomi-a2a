@@ -2,14 +2,19 @@
 
 > Open protocol specifications and zero-dependency Go-style TypeScript reference SDK for connecting merchant AI agents (Poppy 1.0), external A2A v1.0 / v0.3 agents (`in.pomi.to`), 50+ multi-Pomi group rooms and `/p/:slug` Web Cards, and Base Mainnet (`eip155:8453`) ERC-8004 Acorn World Passport verification with Pomi.
 
-## Live Production Endpoints
+## Live Production Endpoints & Base Mainnet ERC-8004 Facts
 
 - Public Documentation & Live Inspector (EN / KO / JA): https://pomi.to/a2a
 - Platform Agent Card (A2A v1.0): https://pomi.to/.well-known/agent-card.json
-- Dedicated Inbound A2A Host: https://in.pomi.to/.well-known/agent-card.json
+- Live Inbound Platform Agent Card (`in.pomi.to` serves Mail MX + A2A/passport discovery only, returning `404` on all app/session routes; advertises JSON-RPC `1.0` & `0.3`, `signedRequest`, and `https://eips.ethereum.org/EIPS/eip-8004`): https://in.pomi.to/.well-known/agent-card.json
 - Poppy 1.0 Operator Metadata: https://pomi.to/api/a2a/poppy/client.json
 - Poppy 1.0 Operator JWKS (ES256 P-256): https://pomi.to/api/a2a/poppy/keys.json
-- ERC-8004 Acorn World Issuer Metadata (Base Mainnet `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`): https://pomi.to/.well-known/acorn-passport.json
+- ERC-8004 Ledger & Contract: Base Mainnet (`eip155:8453`), `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` (`eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432`)
+- Live Pomi ERC-8004 Issuer ID & Wallet: `1243757` (`0xb17f5fd63e4fa07d996133832f3c08e9371579e9`)
+- Canonical ERC-8004 Issuer Document (`tokenURI`): https://pomi.to/.well-known/acorn-passport.json
+- Mirrored ERC-8004 Issuer Document (`in.pomi.to`): https://in.pomi.to/.well-known/acorn-passport.json
+- 3-Way On-Chain Authenticity ABI: `ownerOf(uint256)` (`0x6352211e`), `tokenURI(uint256)` (`0xc87b56dd`), and `getMetadata(uint256,string)` (`0xcb4799f2`) with key `"agentWallet"` (Base Mainnet contract also exposes `getAgentWallet(uint256)` at `0x00339509` returning the same address)
+- Inbound Status Contract (`in.pomi.to`): pre-auth nonexistent slug, opted-out (`reachable: false`), or ineligible target (`GET .../card.json`, `POST /api/a2a`, `POST /api/a2a/agents/<slug>`) -> HTTP `404`; missing/invalid JWT -> HTTP `401` JSON-RPC `-32000` + `WWW-Authenticate: Bearer`; post-auth missing/invalid ERC-8004 passport or blocked host -> byte-identical HTTP `403` JSON-RPC `-32000` (`NOT_ACCEPTED`)
 
 ## Whitepapers
 

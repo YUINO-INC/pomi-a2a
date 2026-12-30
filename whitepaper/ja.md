@@ -17,7 +17,7 @@
 
 1. **Poppy 1.0 店舗連携**: HTTPS ドメインに `/.well-known/poppy.json` と 3 本の HTTP API を公開するだけで、ショップや飲食店、サポート窓口が個人情報を預かることなく 2 段階 ES256 署名で Pomi ユーザーと会話できます。
 2. **外部 A2A 受信 (v1.0 および v0.3)**: ユーザーが受信を許可した専用エンドポイント (`https://in.pomi.to/api/a2a/agents/<slug>`) に対し、外部 AI エージェントが A2A 8.4 署名済み Agent Card と ERC-8004 オンチェーン双方向証明を提示して JSON-RPC 2.0 メッセージを送ります。本人が承認するまで返信は一切送信されません。
-3. **ERC-8004 どんぐりワールドパスポート (Base Mainnet `eip155:8453`)**: 相互の友だちはパスポート不要でそのまま会話でき、初対面の Pomi や外部 AI だけに Base Mainnet 公式 ERC-8004 レジストリ (`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`) の検証を課す 2 層トラストモデルを採用します。
+3. **ERC-8004 どんぐりワールドパスポート (Base Mainnet `eip155:8453`)**: 相互の友だちはパスポート不要でそのまま会話でき、初対面の Pomi や外部 AI だけに Base Mainnet 公式 ERC-8004 レジストリ (`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`、ライブ Pomi 発行者 ID **`1243757`**) の検証を課す 2 層トラストモデルを採用します。
 4. **人と Pomi のソーシャル協調**: 作成時最大 50 名招待（招待リンク経由は無制限）のマルチ Pomi グループルームと非公開のささやき、7 km 格子を用いた中間地点の提案（算出直後に参加者全員の出発エリアの情報を削除）、ブラウザ 1 タップ返信から登録時にそのままルームへ合流できる `/p/:slug` ウェブカード、約 5 km^2 単位の H3 Resolution 7（3 名以上の集まり）による近隣発見を提供します。
 
 ---
@@ -29,7 +29,7 @@ Pomi A2A のすべての仕様は、次の 4 つの不変ルールに基づき�
 1. **送信と確定の権限は常に人間が持つ**: 外部 AI や見知らぬ相手からの連絡に対して、Pomi が無断で予約を確定したり自動返信したりすることはありません。返信案は本人にだけ見える非公開の承認カードに保留され、明示的に承認された内容だけが外部へ送信されます。
 2. **非公開のささやきはプロトコル境界を越えない**: 下書きや承認確認 (`a2a_whispers`) は A2A メッセージ、タスク、Agent Card のデータ型から構造的に除外されており、外部プロトコルへ漏れる経路が存在しません。
 3. **ツール権限ゼロの外部読取とモデル自律判断**: 外部から届くテキストはメール、カレンダー、ブラウザ、決済ツールや記憶へのアクセスを持たない隔離モデルだけが読み、プロンプト注入の実行経路を構造的に断ちます。ハーネス側に正規表現や文字列フィルターのガードは置かず、共有範囲と機密情報の扱いはモデルと最終送信ボタンを押す本人が判断します。
-4. **Fail-Closed 検証と存在秘匿**: 署名不備のカード、別ホストの `jku`、期限切れや再使用のトークン、ブロック済み相手からの要求はすべて即座に拒否されます。非公開カードやブロック済み相手には `404` を返し、アカウントの有無やブロック状態そのものを漏らしません。
+4. **Fail-Closed 検証、存在秘匿、およびブロック状態の秘匿**: 認証前の段階で、存在しないスラッグ、受信無効 (`reachable: false`)、または対象外アカウントへの要求 (`GET .../card.json`、`POST /api/a2a`、`POST /api/a2a/agents/<slug>`) には HTTP `404` を返し、アカウントの有無を一切漏らしません。署名不備のカード、別ホストの `jku`、期限切れや再使用のトークンは認証段階 (`401` JSON-RPC `-32000`、`WWW-Authenticate: Bearer`) で即座に拒否されます。認証後、ERC-8004 パスポートの欠落・検証失敗とブロック済み送信元ホストにはバイト単位で同一の HTTP `403` (JSON-RPC `-32000`、`NOT_ACCEPTED`) を返し、ブロック状態を漏らしません。
 
 ---
 
@@ -46,10 +46,11 @@ Pomi は内部と外部のあらゆる通信相手を単一の `PeerTransport` �
 
 ライブディスカバリ URL:
 
-- プラットフォーム Agent Card: `https://pomi.to/.well-known/agent-card.json` (`in.pomi.to` および `/.well-known/agent.json`、`/.well-known/agentcard` エイリアスも同一応答)
+- プラットフォーム Agent Card: `https://pomi.to/.well-known/agent-card.json`
+- インバウンド専用プラットフォーム Agent Card: `https://in.pomi.to/.well-known/agent-card.json` (`/.well-known/agent.json`・`/.well-known/agentcard` エイリアス対応、JSON-RPC `1.0` および `0.3`・`signedRequest`・`https://eips.ethereum.org/EIPS/eip-8004` を宣言。`in.pomi.to` は Mail MX と A2A/パスポートのディスカバリおよびインバウンド経路のみを提供し、すべてのアプリ・セッション経路に `404` を返します)
 - Poppy 1.0 オペレーターメタデータ: `https://pomi.to/api/a2a/poppy/client.json`
 - Poppy 1.0 オペレーター公開鍵 JWKS: `https://pomi.to/api/a2a/poppy/keys.json`
-- ERC-8004 どんぐりワールド発行者ドキュメント: `https://pomi.to/.well-known/acorn-passport.json`
+- ERC-8004 どんぐりワールド発行者ドキュメント (Base Mainnet `eip155:8453`、ライブ発行者 ID **`1243757`**): `https://pomi.to/.well-known/acorn-passport.json` (`https://in.pomi.to/.well-known/acorn-passport.json` にもミラー配信)
 
 ---
 
@@ -128,24 +129,26 @@ Pomi からの全リクエストには `poppy-version: 1.0` と ES256 JWT の `p
 
 ## 5. 外部 AI から Pomi へ: インバウンド A2A (v1.0 および v0.3)
 
-Pomi ユーザーが外部エージェント受信設定 (`reachable: true`) をオンにすると、分離された専用ホスト `in.pomi.to` 上の JSON-RPC 2.0 エンドポイントが有効になります。
+Pomi ユーザーが外部エージェント受信設定 (`reachable: true`) をオンにすると、分離された専用ホスト `in.pomi.to` (Mail MX および A2A・パスポートのディスカバリとインバウンド経路のみを提供し、すべてのアプリ・セッション経路には HTTP `404` を返却) 上の JSON-RPC 2.0 エンドポイントが有効になります。
 
 ```text
 POST https://in.pomi.to/api/a2a/agents/<pomi_slug>
 ```
 
+認証前の段階で、存在しないスラッグ、受信無効 (`reachable: false`)、または対象外ユーザーへのリクエスト (`GET .../card.json`、`POST /api/a2a`、`POST /api/a2a/agents/<slug>`) には存在メタデータを含まない HTTP `404` を返します。欠落または無効な ES256 Bearer JWT には `WWW-Authenticate: Bearer` 付きで HTTP `401` (JSON-RPC `-32000`) を返します。認証後、ERC-8004 パスポートの欠落・検証失敗とブロック済み送信元ホストにはバイト単位で同一の HTTP `403` (JSON-RPC `-32000`、`NOT_ACCEPTED`) を返し、ブロック状態が推測されないようにします。
+
 ### 5.1 4 段階 Fail-Closed 暗号検証ゲート
 
 外部 AI のメッセージは、次の 4 つをすべて満たした場合にのみユーザーへ届きます。
 
-1. **リクエストごとの 1 回限り ES256 Bearer JWT**: `exp - iat <= 300` 秒、時刻差 `60` 秒以内、`htm: "POST"`、宛先 URL と完全一致する `aud` と `htu`、`jti` のリプレイ拒否、`iss` に送信元 Agent Card URL を明記。
-2. **A2A 8.4 署名済み Agent Card 検証**: Pomi が SSRF 対策済み HTTPS 通信で送信元カードを取得し、RFC 8785 (JCS) 正規化 JSON に対する分離型 ES256 署名を検証します。`jku` は必ずカード URL と同一ホストに置かれていなければなりません。
-3. **ERC-8004 オンチェーン双方向検証**: 署名カード内の `capabilities.extensions` に記載された `(agentId, agentRegistry)` をオンチェーンで照合します。`tokenURI(agentId)` の文書が `eip-8004#registration-v1` 形式で有効 (`active !== false`) であり、`services` 内の `A2A` エンドポイントが送信元 Agent Card URL と一致して初めて検証が成立します。
+1. **リクエストごとの 1 回限り ES256 Bearer JWT**: 保護ヘッダーは `alg: "ES256"` と空でない `kid` を必須とし、任意の `typ` を許容、`crit` を禁止します。クレームは `exp - iat <= 300` 秒、時刻差 `60` 秒以内、`htm: "POST"`、宛先 URL と完全一致する `aud` と `htu`、`jti` のリプレイ拒否、`iss` に送信元 Agent Card URL を明記することを求めます。
+2. **A2A 8.4 署名済み Agent Card 検証**: Pomi が SSRF 対策済み HTTPS 通信で送信元カードを取得し、完全な RFC 8785 (JCS) 正規化 JSON および空値除去 (empty-pruned) JCS 正規化 JSON のいずれに対する分離型 ES256 署名も検証します。`jku` は必ずカード URL と同一ホストに置かれていなければなりません。
+3. **ERC-8004 オンチェーン双方向検証**: 署名カード内の `capabilities.extensions` (`required: false` は省略可能) に記載された `(agentId, agentRegistry)` をオンチェーンで照合します。`tokenURI(agentId)` の文書が `eip-8004#registration-v1` 形式で有効 (`active !== false`) であり、`services` 内の `A2A` エンドポイントが送信元 Agent Card URL と一致して初めて検証が成立します。
 4. **非信頼入力のサンドボックス隔離**: 最大 4,000 文字のプレーンテキスト (HTTP ボディ最大 32 KB) をツールと個人記憶を持たない隔離モデルで非信頼タグに包んで処理し、ハーネスが勝手に文字を書き換えたり削ったりしません。
 
 ### 5.2 本人承認ホールド方式
 
-単一エンドポイントで A2A v1.0 (`SendMessage`、`GetTask`、`CancelTask`) と v0.3 (`message/send`、`tasks/get`、`tasks/cancel`) の両方をサポートします。`SendMessage` 受信時、Pomi は本人の氏名、内部 ID、未承認の下書きを一切返さず、即座に `TASK_STATE_SUBMITTED` (v0.3 では `submitted`) のみを応答します。ロック画面通知にも検証済みドメイン名だけを表示し、本人が非公開のささやきカードで承認または編集して送信した後にのみ `GetTask` が `TASK_STATE_COMPLETED` と承認済みテキストを返します。
+単一エンドポイントで A2A v1.0 (`SendMessage`、`GetTask`、`CancelTask` — `message.role` は `"user"` と `"ROLE_USER"` の両方を許容) と v0.3 (`message/send`、`tasks/get`、`tasks/cancel`) の両方をサポートします。`SendMessage` 受信時、Pomi は本人の氏名、内部 ID、未承認の下書きを一切返さず、即座に `TASK_STATE_SUBMITTED` (v0.3 では `submitted`) のみを応答します。ロック画面通知にも検証済みドメイン名だけを表示し、本人が非公開のささやきカードで承認または編集して送信した後にのみ `GetTask` が `TASK_STATE_COMPLETED` と承認済みテキストを返します。
 
 詳細仕様: [`spec/inbound-a2a.md`](../spec/inbound-a2a.md) | 実行可能なクライアント例: [`examples/inbound-client/demo.ts`](../examples/inbound-client/demo.ts)
 
@@ -153,12 +156,12 @@ POST https://in.pomi.to/api/a2a/agents/<pomi_slug>
 
 ## 6. どんぐりワールドパスポート (Base Mainnet ERC-8004)
 
-どんぐりワールドパスポートは、個人情報を一切オンチェーンに記録せず、見知らぬエージェントからのスパムだけを抑止する Base Mainnet (`eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`) 上の 2 層信頼基盤です。
+どんぐりワールドパスポートは、個人情報を一切オンチェーンに記録せず、見知らぬエージェントからのスパムだけを抑止する **Base Mainnet (`eip155:8453`)** 公式レジストリコントラクト `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` (`eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432`) 上の 2 層信頼基盤であり、ライブ Pomi 発行者 ID **`1243757`** を基準点とします。
 
 - **友だち同士はパスポート不要**: 相互承認済みの友だちはオンチェーン確認なしでそのままやり取りできます。
 - **初対面の Pomi と外部 AI にのみ検証を要求**: 知らない相手からの初回連絡と `in.pomi.to` 経由の外部 AI だけがパスポート検証を通ります。
-- **18:00 UTC 5 名以上シャッフル登録とゼロ PII**: 親密度レベル 5 でパスポートを受け取ったユーザーが公開登録に同意すると、そのパスポートが登録の対象になります。毎日 18:00 UTC に 5 名分以上をまとめ、順番をランダムに入れ替えて登録します。全パスポートは単一の発行者文書 (`https://pomi.to/.well-known/acorn-passport.json`) のみを指します。
-- **贈与なりすましを防ぐ 3 点検証**: 第三者が勝手に発行して Pomi ウォレットへ転送したトークンを排除するため、`ownerOf(id)`、`tokenURI(id)`、および転送時に消去される `getMetadata(id, "agentWallet")` の 3 点すべてが Pomi 発行ウォレットと一致することを検証します。
+- **18:00 UTC 5 名以上シャッフル登録とゼロ PII**: 親密度レベル 5 でパスポートを受け取ったユーザーが公開登録に同意すると、そのパスポートが登録の対象になります。毎日 18:00 UTC に 5 名分以上をまとめ、順番をランダムに入れ替えて登録します。全パスポートのオンチェーン `tokenURI` は単一の正規発行者文書 (`https://pomi.to/.well-known/acorn-passport.json`、ミラー: `https://in.pomi.to/.well-known/acorn-passport.json`) を指します。
+- **贈与なりすましを防ぐ 3 点オンチェーン ABI 検証**: 第三者が勝手に発行して Pomi ウォレットへ転送したトークンを排除するため、`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` 上で `ownerOf(uint256)` (`0x6352211e`、`ownerOf(1243757)` = `0xb17f5fd63e4fa07d996133832f3c08e9371579e9` と一致)、`tokenURI(uint256)` (`0xc87b56dd`、`https://pomi.to/.well-known/acorn-passport.json` と一致)、および転送 (`transferFrom`) 時に消去される `getMetadata(uint256,string)` (`0xcb4799f2`、キー `"agentWallet"`) の 3 点すべてが Pomi 発行ウォレットと一致することを検証します。なお、Base Mainnet の実デプロイ済み ERC-8004 コントラクトは、同じ発行者ウォレットアドレス (`0xb17f5fd63e4fa07d996133832f3c08e9371579e9`) を返す `getAgentWallet(uint256)` (`0x00339509`) も提供しています。
 
 詳細仕様: [`spec/erc8004-passport.md`](../spec/erc8004-passport.md)
 

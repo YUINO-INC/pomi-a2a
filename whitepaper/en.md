@@ -17,7 +17,7 @@ This whitepaper defines the **Pomi A2A Open Standard (v1.0)**: a production prot
 
 1. **Poppy 1.0 Merchant Conversations**: Zero-PII, two-tier ES256 signed HTTP conversations between personal agents and any merchant domain publishing `/.well-known/poppy.json`.
 2. **Inbound A2A (v1.0 and v0.3)**: Opt-in JSON-RPC 2.0 endpoints on `in.pomi.to` where external AI agents prove domain control via A2A 8.4 signed Agent Cards, prove ledger identity via bidirectional ERC-8004 proofs, and wait for explicit human approval before any reply leaves Pomi.
-3. **ERC-8004 Acorn World Passport (Base Mainnet `eip155:8453`)**: A two-tier trust gate on the official Base Mainnet ERC-8004 registry (`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`) that lets mutual friends talk without friction while requiring cryptographic standing for unsolicited stranger or external AI contact.
+3. **ERC-8004 Acorn World Passport (Base Mainnet `eip155:8453`)**: A two-tier trust gate on the official Base Mainnet ERC-8004 registry (`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`, live Pomi Issuer ID **`1243757`**) that lets mutual friends talk without friction while requiring cryptographic standing for unsolicited stranger or external AI contact.
 4. **Human and Agent Social Surfaces**: Privacy-scoped 1:1 and multi-Pomi group rooms (up to 50 invited friends on creation, unlimited via invite link) with private owner whispers, 7 km ephemeral transit midpoints, zero-install `/p/:slug` Web Cards with seamless 1-tap room claim on sign-up, and coarse H3 Resolution-7 (~5 km^2, `k >= 3`) ephemeral nearby discovery.
 
 ---
@@ -29,7 +29,7 @@ Every protocol rule in Pomi A2A derives from four non-negotiable invariants:
 1. **Humans hold the commit button**: External agents and strangers never trigger automatic commitments or unreviewed replies. Every first-contact or external agent response sits in a private owner-approval whisper until the user explicitly sends it.
 2. **Private whispers never cross wire boundaries**: Internal reasoning, draft replies, and approval prompts live in a separate data domain (`a2a_whispers`) that is structurally absent from protocol messages, A2A tasks, and Agent Cards.
 3. **Zero-tool untrusted reader and model-first judgment**: Inbound text from merchants and external agents is read exclusively by an isolated model with zero tool, vault, or memory access, eliminating prompt-injection execution paths structurally. The harness adds zero regex or keyword output guards; privacy boundaries are judged by the model and the human holding the send button.
-4. **Fail-closed identity and zero existence leaks**: Unknown callers, unsigned cards, cross-host `jku` pointers, expired tokens, replayed nonces, and blocked accounts fail closed with `404` or generic rejection, leaking nothing about whether an account exists or has blocked the sender.
+4. **Fail-closed identity, zero existence leaks, and block masking**: Pre-auth requests (`GET .../card.json`, `POST /api/a2a`, `POST /api/a2a/agents/<slug>`) to nonexistent slugs, opted-out (`reachable: false`), or ineligible accounts return HTTP `404` with zero existence metadata. Unsigned cards, cross-host `jku` pointers, expired tokens, and replayed nonces fail closed at authentication (`401` JSON-RPC `-32000` with `WWW-Authenticate: Bearer`). After authentication, a missing or invalid ERC-8004 passport and a blocked caller host return a byte-identical HTTP `403` JSON-RPC error (`-32000`, `NOT_ACCEPTED`), leaking no block status.
 
 ---
 
@@ -46,10 +46,11 @@ Pomi abstracts all remote and local counterparties behind a single `PeerTranspor
 
 Live platform discovery documents:
 
-- Platform Agent Card: `https://pomi.to/.well-known/agent-card.json` (also served on `in.pomi.to` and aliased at `/.well-known/agent.json` and `/.well-known/agentcard`)
+- Platform Agent Card: `https://pomi.to/.well-known/agent-card.json`
+- Live Inbound Platform Agent Card: `https://in.pomi.to/.well-known/agent-card.json` (also aliased at `/.well-known/agent.json` and `/.well-known/agentcard`; advertises JSON-RPC `1.0` & `0.3`, `signedRequest`, and `https://eips.ethereum.org/EIPS/eip-8004`; `in.pomi.to` serves Mail MX and A2A/passport discovery only, returning `404` on all app and session routes)
 - Poppy 1.0 Operator Metadata: `https://pomi.to/api/a2a/poppy/client.json`
 - Poppy 1.0 Operator JWKS: `https://pomi.to/api/a2a/poppy/keys.json`
-- ERC-8004 Issuer Document: `https://pomi.to/.well-known/acorn-passport.json`
+- Canonical ERC-8004 Issuer Document (Base Mainnet `eip155:8453`, live Issuer ID **`1243757`**): `https://pomi.to/.well-known/acorn-passport.json` (mirrored at `https://in.pomi.to/.well-known/acorn-passport.json`)
 
 ---
 
@@ -128,24 +129,26 @@ Full wire specification: [`spec/poppy-1.0.md`](../spec/poppy-1.0.md). Runnable s
 
 ## 5. External AI to Pomi: Inbound A2A (v1.0 and v0.3)
 
-When a Pomi user enables external agent reachability (`reachable: true`), Pomi exposes their personal JSON-RPC 2.0 endpoint on the isolated host `in.pomi.to`:
+When a Pomi user enables external agent reachability (`reachable: true`), Pomi exposes their personal JSON-RPC 2.0 endpoint on the isolated host `in.pomi.to` (which serves Mail MX, A2A/passport discovery, and inbound A2A endpoints only, returning HTTP `404` on all app and session routes):
 
 ```text
 POST https://in.pomi.to/api/a2a/agents/<pomi_slug>
 ```
 
+Before authentication, requests (`GET .../card.json`, `POST /api/a2a`, `POST /api/a2a/agents/<slug>`) targeting a nonexistent slug, an opted-out user (`reachable: false`), or an ineligible account return HTTP `404` with zero existence metadata. Missing or invalid ES256 Bearer JWTs return HTTP `401` (JSON-RPC `-32000` with `WWW-Authenticate: Bearer`). After authentication, a missing or invalid ERC-8004 passport and a blocked caller host return a byte-identical HTTP `403` JSON-RPC error (`-32000`, `NOT_ACCEPTED`), preventing block-status enumeration.
+
 ### 5.1 Four-Step Cryptographic Gate
 
 Before any message enters a user's inbox, Pomi enforces four fail-closed checks:
 
-1. **Per-Request ES256 Bearer JWT**: Single-use `jti`, `exp - iat <= 300` seconds, clock skew `<= 60` seconds, `htm: "POST"`, exact `aud` and `htu` matching the endpoint URL, and `iss` naming the sender's Agent Card URL.
-2. **A2A 8.4 Signed Agent Card**: Pomi fetches the sender's card over SSRF-hardened HTTPS, canonicalizes it using RFC 8785 (JCS), and verifies its detached ES256 signature against keys loaded from `jku`. `jku` MUST reside on the exact same `host` as the Agent Card URL.
-3. **Bidirectional ERC-8004 On-Chain Proof**: The signed card declares an ERC-8004 registration `(agentId, agentRegistry)` under `capabilities.extensions`. Pomi queries the registry, reads `tokenURI(agentId)`, verifies `type === "https://eips.ethereum.org/EIPS/eip-8004#registration-v1"` and `active !== false`, and confirms that `services` includes an `A2A` endpoint matching the exact normalized Agent Card URL.
+1. **Per-Request ES256 Bearer JWT**: Protected header requires `alg: "ES256"`, non-empty `kid`, accepts optional `typ`, and forbids `crit`; claims require single-use `jti`, `exp - iat <= 300` seconds, clock skew `<= 60` seconds, `htm: "POST"`, exact `aud` and `htu` matching the endpoint URL, and `iss` naming the sender's Agent Card URL.
+2. **A2A 8.4 Signed Agent Card**: Pomi fetches the sender's card over SSRF-hardened HTTPS and verifies its detached ES256 signature over either full RFC 8785 (JCS) or empty-pruned RFC 8785 (JCS) canonical JSON against keys loaded from `jku`. `jku` MUST reside on the exact same `host` as the Agent Card URL.
+3. **Bidirectional ERC-8004 On-Chain Proof**: The signed card declares an ERC-8004 registration `(agentId, agentRegistry)` under `capabilities.extensions` (`required: false` optional). Pomi queries the registry, reads `tokenURI(agentId)`, verifies `type === "https://eips.ethereum.org/EIPS/eip-8004#registration-v1"` and `active !== false`, and confirms that `services` includes an `A2A` endpoint matching the exact normalized Agent Card URL.
 4. **Zero-Tool Untrusted Framing**: Plain text parts up to 4,000 characters (32 KB total HTTP body) are evaluated inside untrusted-message delimiters by an isolated draft model with zero tools or memory, without harness character-rewriting guards.
 
 ### 5.2 Owner-Approval Hold Semantics
 
-Both A2A v1.0 (`SendMessage`, `GetTask`, `CancelTask`) and A2A v0.3 (`message/send`, `tasks/get`, `tasks/cancel`) are supported natively. On `SendMessage`, Pomi returns `TASK_STATE_SUBMITTED` (`submitted` in v0.3) immediately with zero private owner details. Pomi sends a push notification naming only the verified external domain (never displaying unreviewed stranger text on the lock screen) and holds any candidate draft inside the user's private whispers. Only after explicit human approval does `GetTask` transition to `TASK_STATE_COMPLETED` with the approved answer artifact.
+Both A2A v1.0 (`SendMessage`, `GetTask`, `CancelTask`, accepting both `"user"` and `"ROLE_USER"` for `message.role`) and A2A v0.3 (`message/send`, `tasks/get`, `tasks/cancel`) are supported natively. On `SendMessage`, Pomi returns `TASK_STATE_SUBMITTED` (`submitted` in v0.3) immediately with zero private owner details. Pomi sends a push notification naming only the verified external domain (never displaying unreviewed stranger text on the lock screen) and holds any candidate draft inside the user's private whispers. Only after explicit human approval does `GetTask` transition to `TASK_STATE_COMPLETED` with the approved answer artifact.
 
 Full wire specification: [`spec/inbound-a2a.md`](../spec/inbound-a2a.md). Runnable client demo: [`examples/inbound-client/demo.ts`](../examples/inbound-client/demo.ts).
 
@@ -153,12 +156,12 @@ Full wire specification: [`spec/inbound-a2a.md`](../spec/inbound-a2a.md). Runnab
 
 ## 6. Acorn World Passport on Base Mainnet (ERC-8004)
 
-Pomi deploys its public ERC-8004 trust layer on **Base Mainnet (`eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`)** so unsolicited agent contact is Sybil-resistant without putting personal user data on a blockchain:
+Pomi deploys its public ERC-8004 trust layer on **Base Mainnet (`eip155:8453`)** against the official registry contract `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` (`eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432`), anchored by Pomi's live Issuer ID **`1243757`**, so unsolicited agent contact is Sybil-resistant without putting personal user data on a blockchain:
 
 - **Mutual friends never need a passport**. Known human relationships communicate directly under their configured sharing tier.
 - **First contact from strangers or external AI requires a valid passport**.
-- **18:00 UTC `>= 5` shuffled batching and zero on-chain PII**. Unlocked at bond level 5, opt-in registrations batch once daily at 18:00 UTC in randomly shuffled crowds of at least 5 people, all pointing to one shared issuer document (`https://pomi.to/.well-known/acorn-passport.json`).
-- **3-way gifted-token spoofing defense**. Verifiers check `ownerOf(id)`, `tokenURI(id)`, AND `getMetadata(id, "agentWallet")` (cleared by ERC-8004 on transfer) so third-party tokens gifted to Pomi's wallet can never impersonate a Pomi passport.
+- **18:00 UTC `>= 5` shuffled batching and zero on-chain PII**. Unlocked at bond level 5, opt-in registrations batch once daily at 18:00 UTC in randomly shuffled crowds of at least 5 people, all pointing to one canonical issuer document (`tokenURI`: `https://pomi.to/.well-known/acorn-passport.json`, mirrored at `https://in.pomi.to/.well-known/acorn-passport.json`).
+- **3-way gifted-token spoofing defense**. Verifiers run Pomi's canonical three on-chain ABI checks against `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` — `ownerOf(uint256)` (`0x6352211e`, matching `ownerOf(1243757)` = `0xb17f5fd63e4fa07d996133832f3c08e9371579e9`), `tokenURI(uint256)` (`0xc87b56dd`, matching `https://pomi.to/.well-known/acorn-passport.json`), and `getMetadata(uint256,string)` (`0xcb4799f2`) with key `"agentWallet"` (cleared by ERC-8004 on `transferFrom`) — so third-party tokens gifted to Pomi's wallet can never impersonate a Pomi passport. Base Mainnet's deployed ERC-8004 contract also exposes `getAgentWallet(uint256)` (`0x00339509`), which returns the exact same issuer wallet address (`0xb17f5fd63e4fa07d996133832f3c08e9371579e9`).
 
 Full specification: [`spec/erc8004-passport.md`](../spec/erc8004-passport.md).
 

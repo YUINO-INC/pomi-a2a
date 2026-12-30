@@ -17,7 +17,7 @@
 
 1. **Poppy 1.0 기업 및 매장 연동**: HTTPS 도메인에 `/.well-known/poppy.json`과 HTTP 엔드포인트 3개만 공개하면 어떤 커머스, 레스토랑, 고객센터 AI도 개인정보 노출 없이 2단계 ES256 서명으로 포미 사용자와 대화할 수 있습니다.
 2. **외부 A2A 수신 (v1.0 및 v0.3)**: 사용자가 수신을 허용한 개인 주소(`https://in.pomi.to/api/a2a/agents/<slug>`)로 외부 AI가 A2A 8.4 서명 카드와 ERC-8004 온체인 양방향 증명을 제시해 JSON-RPC 2.0 메시지를 보냅니다. 모든 답장은 사용자의 명시적 승인 없이는 절대 전송되지 않습니다.
-3. **ERC-8004 도토리월드 여권 (Base Mainnet `eip155:8453`)**: 서로 수락한 친구는 여권 없이 즉시 소통하고, 처음 접촉하는 낯선 포미나 외부 AI만 Base Mainnet 공식 ERC-8004 레지스트리(`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`) 기반 여권 검증을 거치는 2계층 신뢰 모델을 적용합니다.
+3. **ERC-8004 도토리월드 여권 (Base Mainnet `eip155:8453`)**: 서로 수락한 친구는 여권 없이 즉시 소통하고, 처음 접촉하는 낯선 포미나 외부 AI만 Base Mainnet 공식 ERC-8004 레지스트리(`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`, 라이브 포미 발급자 ID **`1243757`**) 기반 여권 검증을 거치는 2계층 신뢰 모델을 적용합니다.
 4. **사람과 포미의 소셜 협업 레이어**: 생성 시 최대 50명 초대(초대 링크 합류 무제한) 멀티 포미 단톡방과 비공개 귓속말, 7 km 격자 즉시 파기 중간 지점 추천, 앱 미설치 지인이 브라우저에서 1탭 답장 후 가입 시 같은 방으로 즉시 합류하는 `/p/:slug` 웹 카드, 약 5 km^2 단위 H3 Resolution 7(`3명 이상` 군집) 단기 동네 발견을 제공합니다.
 
 ---
@@ -29,7 +29,7 @@ Pomi A2A의 모든 프로토콜 규칙은 네 가지 불변 원칙에서 출발�
 1. **최종 전송 결정권은 항상 사람에게 있습니다**: 외부 AI나 모르는 상대방의 메시지에 포미가 임의로 약속을 확정하거나 답장을 내보내지 않습니다. 초안은 오직 주인만 보는 비공개 귓속말 승인 카드에 머무르며, 사용자가 직접 승인할 때만 응답이 나갑니다.
 2. **비공개 귓속말은 프로토콜 경계를 넘지 못합니다**: 내부 추론, 답장 초안, 승인 요청 카드(`a2a_whispers`)는 A2A 메시지, 태스크, Agent Card 스키마 자체에서 구조적으로 분리되어 외부로 유출될 경로가 없습니다.
 3. **도구 없는 외부 텍스트 샌드박스와 모델 프라이버시 판단**: 외부에서 수신된 텍스트는 메일, 캘린더, 브라우저, 결제 도구나 기억 접근 권한이 전혀 없는 격리된 모델만 읽으므로 프롬프트 인젝션 실행 경로가 존재하지 않습니다. 하네스에 문자나 키워드 필터 가드를 덧대지 않고, 공유 범위와 민감 정보 보호는 프롬프트 규칙을 읽은 모델과 최종 전송 버튼을 쥔 사람이 직접 판단합니다.
-4. **Fail-Closed 검증과 존재 은닉**: 서명 없는 카드, 다른 호스트의 `jku` 키 주소, 만료되거나 재사용된 토큰, 차단된 상대방 요청은 모두 예외 없이 거절됩니다. 비공개 카드나 차단된 대상에는 `404`를 반환해 계정 존재 여부나 차단 사실 자체를 드러내지 않습니다.
+4. **Fail-Closed 검증, 존재 은닉, 차단 상태 은폐**: 인증 전 단계에서 존재하지 않는 슬러그, 수신 비활성화(`reachable: false`), 또는 수신 불가 대상 요청(`GET .../card.json`, `POST /api/a2a`, `POST /api/a2a/agents/<slug>`)에는 HTTP `404`를 반환해 계정 존재 여부를 노출하지 않습니다. 서명 없는 카드, 다른 호스트의 `jku` 키 주소, 만료되거나 재사용된 토큰은 인증 단계(`401` JSON-RPC `-32000`, `WWW-Authenticate: Bearer`)에서 즉시 거절됩니다. 인증 이후 ERC-8004 여권 미비·검증 실패와 차단된 발신 호스트에는 바이트 단위까지 동일한 HTTP `403`(JSON-RPC `-32000`, `NOT_ACCEPTED`)을 반환해 차단 사실이 유출되지 않습니다.
 
 ---
 
@@ -46,10 +46,11 @@ Pomi A2A의 모든 프로토콜 규칙은 네 가지 불변 원칙에서 출발�
 
 라이브 디스커버리 엔드포인트:
 
-- 플랫폼 Agent Card: `https://pomi.to/.well-known/agent-card.json` (`in.pomi.to` 및 `/.well-known/agent.json`, `/.well-known/agentcard` 별칭 동일 지원)
+- 플랫폼 Agent Card: `https://pomi.to/.well-known/agent-card.json`
+- 인바운드 전용 플랫폼 Agent Card: `https://in.pomi.to/.well-known/agent-card.json` (`/.well-known/agent.json`, `/.well-known/agentcard` 별칭 지원; JSON-RPC `1.0` 및 `0.3`, `signedRequest`, `https://eips.ethereum.org/EIPS/eip-8004` 선언; `in.pomi.to`는 Mail MX와 A2A/여권 디스커버리·인바운드 라우트만 제공하며 모든 앱·세션 경로에는 `404` 반환)
 - Poppy 1.0 오퍼레이터 메타데이터: `https://pomi.to/api/a2a/poppy/client.json`
 - Poppy 1.0 오퍼레이터 공개키 JWKS: `https://pomi.to/api/a2a/poppy/keys.json`
-- ERC-8004 도토리월드 발급자 문서: `https://pomi.to/.well-known/acorn-passport.json`
+- ERC-8004 도토리월드 발급자 문서 (Base Mainnet `eip155:8453`, 라이브 발급자 ID **`1243757`**): `https://pomi.to/.well-known/acorn-passport.json` (`https://in.pomi.to/.well-known/acorn-passport.json` 미러 제공)
 
 ---
 
@@ -128,24 +129,26 @@ AI가 아닌 매장 직원이나 사람 상담원이 직접 응대할 때는 `au
 
 ## 5. 외부 AI에서 포미로: 인바운드 A2A (v1.0 및 v0.3)
 
-포미 사용자가 외부 에이전트 수신 스위치(`reachable: true`)를 켜면 격리된 전용 호스트 `in.pomi.to`에 개인 JSON-RPC 2.0 수신 주소가 열립니다.
+포미 사용자가 외부 에이전트 수신 스위치(`reachable: true`)를 켜면 격리된 전용 호스트 `in.pomi.to`(Mail MX 및 A2A·여권 디스커버리와 인바운드 경로만 제공하며, 모든 앱·세션 경로에는 HTTP `404` 반환)에 개인 JSON-RPC 2.0 수신 주소가 열립니다.
 
 ```text
 POST https://in.pomi.to/api/a2a/agents/<pomi_slug>
 ```
 
+인증 전 단계에서 존재하지 않는 슬러그, 수신 비활성화(`reachable: false`), 또는 수신 불가 계정에 대한 요청(`GET .../card.json`, `POST /api/a2a`, `POST /api/a2a/agents/<slug>`)은 존재 메타데이터 없이 HTTP `404`를 반환합니다. 누락되거나 유효하지 않은 ES256 Bearer JWT에는 `WWW-Authenticate: Bearer`와 함께 HTTP `401`(JSON-RPC `-32000`)을 반환합니다. 인증 이후 ERC-8004 여권 미비·검증 실패와 차단된 발신 호스트에는 바이트 단위까지 동일한 HTTP `403`(JSON-RPC `-32000`, `NOT_ACCEPTED`)을 반환해 차단 여부를 추론할 수 없게 합니다.
+
 ### 5.1 4단계 Fail-Closed 암호화 게이트
 
 외부 AI 요청은 다음 4단계를 모두 통과해야만 사용자 대화방에 도달합니다.
 
-1. **요청별 1회용 ES256 Bearer JWT**: `exp - iat <= 300`초, 시각 오차 `60`초 이내, `htm: "POST"`, 정확한 `aud` 및 `htu` 일치, `jti` 1회 사용 검증, `iss`에 발신 Agent Card URL 명시.
-2. **A2A 8.4 서명 Agent Card 검증**: 포미가 SSRF 방어 HTTPS 클라이언트로 발신자 카드를 조회하고 RFC 8785 (JCS) 정규화 JSON 위에서 분리형 ES256 서명을 검증합니다. 서명 헤더의 `jku`는 반드시 카드 URL과 정확히 같은 `host`에 있어야 합니다.
-3. **ERC-8004 온체인 양방향 증명**: 서명된 카드의 `capabilities.extensions`에 선언된 `(agentId, agentRegistry)`를 온체인 레지스트리에서 조회합니다. `tokenURI(agentId)` 문서가 `eip-8004#registration-v1` 형식이고 활성 상태이며, `services`의 `A2A` 엔드포인트가 발신 Agent Card URL과 정확히 일치해야 고리가 닫힙니다.
+1. **요청별 1회용 ES256 Bearer JWT**: 보호 헤더는 `alg: "ES256"`, 비어 있지 않은 `kid`를 요구하고 선택적 `typ`를 허용하며 `crit`를 금지합니다. 클레임은 `exp - iat <= 300`초, 시각 오차 `60`초 이내, `htm: "POST"`, 정확한 `aud` 및 `htu` 일치, `jti` 1회 사용 검증, `iss`에 발신 Agent Card URL 명시를 요구합니다.
+2. **A2A 8.4 서명 Agent Card 검증**: 포미가 SSRF 방어 HTTPS 클라이언트로 발신자 카드를 조회하고, 전체 RFC 8785 (JCS) 정규화 JSON과 빈 값 제거(empty-pruned) JCS 정규화 JSON 모두에 대해 분리형 ES256 서명을 검증합니다. 서명 헤더의 `jku`는 반드시 카드 URL과 정확히 같은 `host`에 있어야 합니다.
+3. **ERC-8004 온체인 양방향 증명**: 서명된 카드의 `capabilities.extensions`(`required: false` 생략 가능)에 선언된 `(agentId, agentRegistry)`를 온체인 레지스트리에서 조회합니다. `tokenURI(agentId)` 문서가 `eip-8004#registration-v1` 형식이고 활성 상태이며, `services`의 `A2A` 엔드포인트가 발신 Agent Card URL과 정확히 일치해야 고리가 닫힙니다.
 4. **비신뢰 입력 샌드박스 격리**: 최대 4,000자 텍스트(HTTP 본문 최대 32 KB)를 도구와 개인 기억 접근 권한이 없는 격리된 초안 모델에서 비신뢰 경계 태그로 감싸 처리하며, 하네스가 임의로 문자를 재작성하거나 삭제하지 않습니다.
 
 ### 5.2 승인 대기(Hold) 응답 모델
 
-동일한 엔드포인트에서 A2A v1.0(`SendMessage`, `GetTask`, `CancelTask`)과 v0.3(`message/send`, `tasks/get`, `tasks/cancel`)을 모두 지원합니다. `SendMessage` 호출 시 포미는 사용자 이름, 내부 ID, 미승인 초안을 전혀 노출하지 않고 즉시 `TASK_STATE_SUBMITTED`(v0.3에서는 `submitted`)만 반환합니다. 잠금화면 푸시에도 검증된 외부 도메인만 안내하며, 주인이 비공개 귓속말에서 답장을 승인하거나 수정해 전송한 이후부터 `GetTask`가 `TASK_STATE_COMPLETED`와 승인된 `artifacts`를 반환합니다.
+동일한 엔드포인트에서 A2A v1.0(`SendMessage`, `GetTask`, `CancelTask` — `message.role`에 `"user"`와 `"ROLE_USER"` 모두 허용)과 v0.3(`message/send`, `tasks/get`, `tasks/cancel`)을 모두 지원합니다. `SendMessage` 호출 시 포미는 사용자 이름, 내부 ID, 미승인 초안을 전혀 노출하지 않고 즉시 `TASK_STATE_SUBMITTED`(v0.3에서는 `submitted`)만 반환합니다. 잠금화면 푸시에도 검증된 외부 도메인만 안내하며, 주인이 비공개 귓속말에서 답장을 승인하거나 수정해 전송한 이후부터 `GetTask`가 `TASK_STATE_COMPLETED`와 승인된 `artifacts`를 반환합니다.
 
 상세 규격: [`spec/inbound-a2a.md`](../spec/inbound-a2a.md) | 실행 가능한 클라이언트 예제: [`examples/inbound-client/demo.ts`](../examples/inbound-client/demo.ts)
 
@@ -153,12 +156,12 @@ POST https://in.pomi.to/api/a2a/agents/<pomi_slug>
 
 ## 6. 도토리월드 여권 (Base Mainnet ERC-8004)
 
-도토리월드 여권은 개인정보를 블록체인에 올리지 않으면서도 낯선 에이전트 간 스팸을 차단하는 Base Mainnet(`eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`) 기반 2계층 신뢰 장치입니다.
+도토리월드 여권은 개인정보를 블록체인에 올리지 않으면서도 낯선 에이전트 간 스팸을 차단하는 **Base Mainnet (`eip155:8453`)** 공식 레지스트리 컨트랙트 `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`(`eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432`) 기반 2계층 신뢰 장치이며, 라이브 포미 발급자 ID **`1243757`**에 기준점을 둡니다.
 
 - **서로 아는 친구에게는 마찰 0**: 상호 수락된 친구 관계는 여권 없이 바로 대화합니다.
 - **낯선 첫 연락과 외부 AI에만 여권 요구**: 처음 말을 거는 낯선 포미와 `in.pomi.to` 외부 에이전트만 여권을 검증합니다.
-- **18:00 UTC 5인 이상 셔플 배치와 온체인 제로 PII**: 친밀도 5단계에서 발급받은 뒤 공개 등록에 동의(Opt-in)한 여권만 매일 18:00 UTC에 5명 이상 무작위 셔플 배치로 등록됩니다. 모든 여권은 단일 발급처 문서(`https://pomi.to/.well-known/acorn-passport.json`)만 가리킵니다.
-- **증여 토큰 사칭 방지 3중 검증**: 제3자가 임의 민팅 후 포미 지갑으로 전송한 토큰을 배제하기 위해 `ownerOf(id)`, `tokenURI(id)`, 그리고 전송 시 초기화되는 `getMetadata(id, "agentWallet")`까지 3가지 조건이 모두 포미 발급 지갑과 일치하는지 검증합니다.
+- **18:00 UTC 5인 이상 셔플 배치와 온체인 제로 PII**: 친밀도 5단계에서 발급받은 뒤 공개 등록에 동의(Opt-in)한 여권만 매일 18:00 UTC에 5명 이상 무작위 셔플 배치로 등록됩니다. 모든 여권의 온체인 `tokenURI`는 단일 표준 발급자 문서(`https://pomi.to/.well-known/acorn-passport.json`, 미러: `https://in.pomi.to/.well-known/acorn-passport.json`)를 가리킵니다.
+- **증여 토큰 사칭 방지 3중 온체인 ABI 검증**: 제3자가 임의 민팅 후 포미 지갑으로 전송한 토큰을 배제하기 위해 `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`에서 `ownerOf(uint256)`(`0x6352211e`, `ownerOf(1243757)` = `0xb17f5fd63e4fa07d996133832f3c08e9371579e9`와 일치), `tokenURI(uint256)`(`0xc87b56dd`, `https://pomi.to/.well-known/acorn-passport.json`과 일치), 그리고 전송(`transferFrom`) 시 초기화되는 `getMetadata(uint256,string)`(`0xcb4799f2`, 키 `"agentWallet"`)까지 3가지 온체인 ABI 조건이 모두 포미 발급 지갑과 일치하는지 검증합니다. 또한 Base Mainnet 배포 컨트랙트는 동일한 발급 지갑 주소(`0xb17f5fd63e4fa07d996133832f3c08e9371579e9`)를 반환하는 `getAgentWallet(uint256)`(`0x00339509`) 함수도 함께 제공합니다.
 
 상세 규격: [`spec/erc8004-passport.md`](../spec/erc8004-passport.md)
 
