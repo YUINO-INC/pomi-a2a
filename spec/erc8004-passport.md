@@ -16,15 +16,26 @@ Pomi distinguishes known human relationships from unknown agents:
 | **Stranger Pomi (First Contact)** | Yes (Acorn World Passport) | Verified against Pomi's passport store (on-chain registration optional); recipient always decides via explicit owner-approval whisper before any reply leaves. |
 | **External AI Agent (`in.pomi.to`)** | Yes (ERC-8004 Registry) | Verified via A2A 8.4 card signature AND bidirectional ERC-8004 on-chain proof; strictly Level 1 owner-approval hold. |
 
-Blocked relationships override everything: a block by either side causes immediate fail-closed rejection regardless of passport status.
+Blocked relationships override everything: a block by either side causes immediate fail-closed rejection regardless of passport status. On `in.pomi.to`, post-auth rejections for a blocked caller host and for a missing or invalid ERC-8004 passport return a byte-identical HTTP `403` JSON-RPC `-32000` (`NOT_ACCEPTED`) response so block status is never leaked (see [`spec/inbound-a2a.md`](./inbound-a2a.md)).
 
 ---
 
-## 2. Production Ledger & Registry Identifier Format (CAIP-10)
+## 2. Production Ledger & Live Base Mainnet Issuer Facts
 
-Pomi's official production ERC-8004 ledger is **Base Mainnet (`8453`)** against the official `IdentityRegistryUpgradeable` contract (`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`).
+Pomi's official production ERC-8004 ledger is **Base Mainnet (`eip155:8453`)** on the official `IdentityRegistryUpgradeable` contract (`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`).
 
-Every registry reference uses lowercase CAIP-10 syntax:
+| Property | Live Production Value |
+| :--- | :--- |
+| **Chain** | Base Mainnet (`eip155:8453`, Chain ID `8453`) |
+| **Official ERC-8004 Contract** | `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` |
+| **CAIP-10 Registry ID (`BASE_MAINNET_ERC8004_REGISTRY`)** | `eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432` |
+| **Live Pomi Issuer ID** | **`1243757`** |
+| **Live Pomi Issuer Wallet** | `0xb17f5fd63e4fa07d996133832f3c08e9371579e9` (`ownerOf(1243757)`) |
+| **Canonical Issuer Document (`tokenURI`)** | `https://pomi.to/.well-known/acorn-passport.json` |
+| **Inbound Host Issuer Document Mirror** | `https://in.pomi.to/.well-known/acorn-passport.json` |
+| **Live Inbound Platform Agent Card** | `https://in.pomi.to/.well-known/agent-card.json` (JSON-RPC `1.0` & `0.3`, `signedRequest`, `https://eips.ethereum.org/EIPS/eip-8004`; `in.pomi.to` serves Mail MX + A2A/passport discovery only, returning `404` on all app/session routes) |
+
+Every registry reference in CAIP-10 form uses lowercase contract hex:
 
 ```text
 eip155:<chainId>:<lowercase-40-hex-contract-address>
@@ -105,12 +116,39 @@ Pomi rejects the caller whenever any of the following fail:
 
 For passports issued by Pomi to its own users (unlocked at Pomi bond level 5; on-chain registration strictly opt-in), Pomi batches consenting registrations once daily at **18:00 UTC** in randomly shuffled crowds of **at least 5 passports** (`least: 5`) to prevent timing correlation. Users may withdraw consent at any point before their signed transaction is handed to an RPC node.
 
-Every Pomi-issued on-chain token points to one shared, zero-PII issuer document at `https://pomi.to/.well-known/acorn-passport.json` (also served at `https://in.pomi.to/.well-known/acorn-passport.json`).
+Every Pomi-issued on-chain token on Base Mainnet (`eip155:8453`) points to one shared, zero-PII canonical issuer document at `https://pomi.to/.well-known/acorn-passport.json` (also mirrored at `https://in.pomi.to/.well-known/acorn-passport.json`). The document anchors Pomi's live Base Mainnet Issuer ID **`1243757`**:
 
-Key privacy & authenticity properties:
+```json
+{
+  "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+  "name": "Acorn World passport",
+  "description": "Pomi, a personal agent, issued this passport to one of its people's Pomis. It is Pomi's when the wallet that holds it also holds the number under registrations, its tokenURI points to this document, and its agentWallet metadata still names that wallet. Nothing here or on the ledger tells whose passport it is.",
+  "image": "https://pomi.to/app/landing/pomi-profile.webp",
+  "services": [
+    {
+      "name": "web",
+      "endpoint": "https://pomi.to/"
+    }
+  ],
+  "active": true,
+  "registrations": [
+    {
+      "agentId": 1243757,
+      "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432"
+    }
+  ]
+}
+```
+
+### Key Privacy & 3-Way On-Chain Authenticity Properties
 
 1. **Zero On-Chain PII**: Neither the on-chain token nor the issuer document contains any user name, account ID, email, phone number, or social graph link.
-2. **3-Way Gifted-Token Spoofing Defense (`verifyPomiIssuedPassport`)**: Because anyone can mint an ERC-721/ERC-8004 token pointing to an arbitrary `tokenURI` and `transferFrom` it to Pomi's issuer wallet, verifiers MUST check all three conditions:
-   - `ownerOf(id)` equals the wallet holding Pomi's own `issuerId` listed under `registrations`,
-   - `tokenURI(id)` equals `https://pomi.to/.well-known/acorn-passport.json`, AND
-   - `getMetadata(id, "agentWallet")` equals that same Pomi wallet (ERC-8004 clears `agentWallet` upon transfer, so gifted tokens fail closed).
+2. **3-Way Gifted-Token Spoofing Defense (`verifyPomiIssuedPassport`)**: Because anyone can mint an ERC-721/ERC-8004 token pointing to an arbitrary `tokenURI` and `transferFrom` it to Pomi's issuer wallet, verifiers MUST execute all three on-chain ABI checks against `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` on Base Mainnet (`eip155:8453`):
+
+| Check | On-Chain ABI Call & Selector | Required Verification Condition |
+| :--- | :--- | :--- |
+| **1. Issuer Wallet Ownership** | `ownerOf(uint256)` (`0x6352211e`) | `ownerOf(tokenId)` MUST equal `ownerOf(1243757)` (`0xb17f5fd63e4fa07d996133832f3c08e9371579e9`, the wallet holding Pomi's live issuer registration under `registrations`). |
+| **2. Canonical Issuer Document URI** | `tokenURI(uint256)` (`0xc87b56dd`) | `tokenURI(tokenId)` MUST equal `https://pomi.to/.well-known/acorn-passport.json`. |
+| **3. Un-Transferred `agentWallet` Metadata** | `getMetadata(uint256,string)` (`0xcb4799f2`) with key `"agentWallet"` | `getMetadata(tokenId, "agentWallet")` returns ABI `bytes` (20 raw binary bytes) and MUST decode to the exact same Pomi issuer wallet address (`0xb17f5fd63e4fa07d996133832f3c08e9371579e9`). Because ERC-8004 clears `agentWallet` upon transfer (`transferFrom`), third-party gifted tokens fail closed (`agent_wallet_mismatch`). |
+
+> **Base Mainnet Convenience Getter Note**: Pomi's canonical 3-way check calls `getMetadata(uint256,string)` (`0xcb4799f2`) with key `"agentWallet"`. Base Mainnet's deployed ERC-8004 contract (`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`) also exposes `getAgentWallet(uint256)` (`0x00339509`), which returns the ABI `address` directly and matches the exact same issuer wallet (`0xb17f5fd63e4fa07d996133832f3c08e9371579e9` for token `1243757`).
