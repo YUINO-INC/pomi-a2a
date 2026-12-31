@@ -125,6 +125,14 @@ Strict verification constraints:
 | `aud` and `htu` | Exact match to the target endpoint URL |
 | `htm` | Exact `"POST"` |
 | `jti` replay | Single-use per `(iss, jti)` until `exp` |
+
+### Reference SDK Replay Storage and Profiles
+
+These notes describe the reference SDK only. They do not change the wire contract or HTTP status boundaries.
+
+- `verifyInboundRequestToken` consumes `(iss, jti)` only when the caller passes `consumeJti`. The default `replayProfile` (`"default"`) keeps this behavior.
+- `replayProfile: "strict"` rejects a token with code `replay_check_required` when `consumeJti` is not configured. An unknown profile is rejected with `replay_profile_invalid`. Both checks run after signature verification.
+- `@pomi/a2a/replay-sqlite` exports `SqliteReplayStore`, a persistent `ReplayStore` backed by the built-in `node:sqlite`. Each `consume()` runs in one `BEGIN IMMEDIATE` transaction, so connections and processes that share one database file accept a key only once. Records survive restarts. Like `ReplayCache`, the store never evicts unexpired records to admit new ones, and it returns `false` on storage errors, when full, or after `close()`. The root entrypoint does not import it.
 | Max JWT length | `4,096` bytes |
 
 ---

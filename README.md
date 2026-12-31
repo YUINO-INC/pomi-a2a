@@ -137,6 +137,27 @@ if (!auth.ok) {
 // auth.session.subject is an opaque per-merchant identifier (zero PII).
 ```
 
+For production, persist consumed `jti` values across restarts with the opt-in `@pomi/a2a/replay-sqlite` subpath, and set `replayProfile: "strict"` so a missing `consumeJti` is rejected instead of silently skipping replay checks. The root entrypoint never loads `node:sqlite`.
+
+```ts
+import { verifyPoppyRequest } from "@pomi/a2a";
+import { createSqliteReplayStore } from "@pomi/a2a/replay-sqlite";
+
+const replay = createSqliteReplayStore({ path: "./pomi-replay.sqlite" });
+
+const strictAuth = await verifyPoppyRequest({
+  headers: req.headers,
+  method: "POST",
+  url: "https://harbour.example/poppy/conversations",
+  expectedAudience: "https://harbour.example",
+  resolveOperatorKey,
+  consumeJti: replay.asJtiConsumer(),
+  replayProfile: "strict",
+});
+```
+
+Run the offline replay demo with `npm run example:replay`.
+
 Run the complete zero-dependency merchant HTTP server example:
 
 ```bash
@@ -227,10 +248,12 @@ pomi-a2a/
 │   ├── erc8004.ts            Base (8453) CAIP-10 parser, bidirectional & 3-way passport verifier
 │   ├── erc8004-rpc.ts        Read-only JSON-RPC client and ABI codec for the ERC-8004 registry
 │   ├── erc8004-resolver.ts   Pinned-block on-chain resolver, SSRF-safe document fetch, change detection
+│   ├── replay-sqlite.ts      Opt-in persistent ReplayStore on node:sqlite (subpath ./replay-sqlite)
 │   └── index.ts              Public barrel exports (flat Go-style interfaces)
 ├── examples/
 │   ├── poppy-merchant/       Runnable zero-dependency Poppy 1.0 merchant HTTP server
 │   ├── onchain-verify/       Offline ERC-8004 on-chain verification demo
+│   ├── replay-sqlite/        Offline persistent replay store and strict profile demo
 │   └── inbound-client/       Runnable Inbound A2A v1.0 + ERC-8004 handshake demo
 ├── test/                     Node native test suite covering crypto, replay, and loopback E2E
 └── llms.txt                  Machine-readable index for coding agents
