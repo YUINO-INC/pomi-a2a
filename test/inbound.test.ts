@@ -335,3 +335,126 @@ test("createPomiInboundClient speaks both A2A v1.0 and v0.3 JSON-RPC 2.0 with fr
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("Inbound JWT protected header preserves its default bytes and appends typ only on opt-in", () => {
+  const { privateKey } = generateEs256KeyPair();
+  const input = {
+    cardUrl: "https://agent.example/.well-known/agent-card.json",
+    targetUrl: "https://recipient.example/a2a",
+    privateKey,
+    kid: "key-1",
+  };
+  const defaultHeader = mintInboundRequestToken(input).split(".")[0];
+  const typedHeader = mintInboundRequestToken({ ...input, typ: "JWT" }).split(".")[0];
+  assert.equal(defaultHeader, Buffer.from('{"alg":"ES256","kid":"key-1"}').toString("base64url"));
+  assert.equal(typedHeader, Buffer.from('{"alg":"ES256","kid":"key-1","typ":"JWT"}').toString("base64url"));
+});
+
+test("Agent Card JWS preserves its default protected header and verifies with opt-in JOSE typ", async () => {
+  const { privateKey, publishedJwk } = generateEs256KeyPair();
+  const card = { name: "Concierge", description: "Reservations", version: "1.0.0" };
+  const jku = "https://agent.example/.well-known/jwks.json";
+  const input = { privateKey, kid: "key-1", jku };
+  const defaultSigned = signAgentCard(card, input);
+  const typedSigned = signAgentCard(card, { ...input, typ: "JOSE" });
+  const defaultHeader = `{"alg":"ES256","kid":"key-1","jku":"${jku}"}`;
+  const typedHeader = `{"alg":"ES256","kid":"key-1","jku":"${jku}","typ":"JOSE"}`;
+  assert.equal(defaultSigned.signatures[0]?.protected, Buffer.from(defaultHeader).toString("base64url"));
+  assert.equal(typedSigned.signatures[0]?.protected, Buffer.from(typedHeader).toString("base64url"));
+
+  const jwks = buildJwksDocument([{ ...publishedJwk, kid: input.kid }]);
+  const verify = {
+    cardUrl: "https://agent.example/.well-known/agent-card.json",
+    resolveJwks: () => jwks,
+  };
+  assert.equal((await verifySignedAgentCard({ ...verify, card: defaultSigned })).ok, true);
+  assert.equal((await verifySignedAgentCard({ ...verify, card: typedSigned })).ok, true);
+  const tampered = await verifySignedAgentCard({ ...verify, card: { ...typedSigned, name: "Other" } });
+  assert.equal(tampered.ok, false);
+  assert.equal(tampered.code, "invalid_signature");
+});
+
+test("ERC-8004 extension omits required only when opted in, preserving other extensions", () => {
+  const card = {
+    name: "Concierge",
+    description: "Reservations",
+    version: "1.0.0",
+    capabilities: { extensions: [{ uri: "urn:example:optional", required: false }, { uri: "urn:example:required", required: true }] },
+  };
+  const agentRegistry = "eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432";
+  const registrations = [{ agentId: 42, agentRegistry }];
+  const defaultExtensions = withErc8004Extension(card, registrations).capabilities?.extensions;
+  const optedIn = withErc8004Extension(card, registrations, { omitRequired: true }).capabilities?.extensions;
+  const passportParams = `"params":{"registrations":[{"agentId":42,"agentRegistry":"${agentRegistry}"}]}`;
+  assert.equal(JSON.stringify(defaultExtensions?.[2]), `{"uri":"https://eips.ethereum.org/EIPS/eip-8004","required":false,${passportParams}}`);
+  assert.equal(JSON.stringify(optedIn?.[2]), `{"uri":"https://eips.ethereum.org/EIPS/eip-8004",${passportParams}}`);
+  assert.ok(optedIn?.[2]);
+  assert.equal(Object.hasOwn(optedIn[2], "required"), false);
+  assert.deepEqual(optedIn.slice(0, 2), card.capabilities.extensions);
+});
+
+test("Inbound client sends default and opt-in wire bytes and ignores messageRole for v0.3", async () => {
+  const { privateKey } = generateEs256KeyPair();
+  const cardUrl = "https://agent.example/.well-known/agent-card.json";
+  const targetUrl = "https://recipient.example/a2a";
+  const options = { cardUrl, privateKey, kid: "key-1" };
+  const input = { targetUrl, text: "hello", requestId: "req-1", messageId: "msg-1" };
+  const requests: Array<{ body: string; header: string; version: string | null }> = [];
+  const fetchFn = async (url: string, init?: RequestInit): Promise<Response> => {
+    assert.equal(url, targetUrl);
+    const headers = new Headers(init?.headers);
+    const authorization = headers.get("authorization") ?? "";
+    assert.match(authorization, /^Bearer /);
+    const header = authorization.slice("Bearer ".length).split(".")[0];
+    assert.ok(header);
+    requests.push({
+      body: String(init?.body),
+      header: Buffer.from(header, "base64url").toString("utf8"),
+      version: headers.get("a2a-version"),
+    });
+    return Response.json({ jsonrpc: "2.0", id: input.requestId, result: {} });
+  };
+  const optIn = { ...options, fetchFn, messageRole: "ROLE_USER" as const, jwtTyp: "JWT" };
+  await createPomiInboundClient({ ...options, fetchFn }).sendMessage(input);
+  await createPomiInboundClient(optIn).sendMessage(input);
+  await createPomiInboundClient({ ...optIn, version: "0.3" }).sendMessage(input);
+  assert.deepEqual(requests, [
+    {
+      version: "1.0",
+      body: '{"jsonrpc":"2.0","id":"req-1","method":"SendMessage","params":{"message":{"messageId":"msg-1","role":"user","parts":[{"text":"hello"}]}}}',
+      header: '{"alg":"ES256","kid":"key-1"}',
+    },
+    {
+      version: "1.0",
+      body: '{"jsonrpc":"2.0","id":"req-1","method":"SendMessage","params":{"message":{"messageId":"msg-1","role":"ROLE_USER","parts":[{"text":"hello"}]}}}',
+      header: '{"alg":"ES256","kid":"key-1","typ":"JWT"}',
+    },
+    {
+      version: "0.3",
+      body: '{"jsonrpc":"2.0","id":"req-1","method":"message/send","params":{"message":{"messageId":"msg-1","role":"user","parts":[{"kind":"text","text":"hello"}],"kind":"message"}}}',
+      header: '{"alg":"ES256","kid":"key-1","typ":"JWT"}',
+    },
+  ]);
+});
+
+test("Empty and non-string protected typ values are rejected before signing or sending", async () => {
+  const { privateKey, kid } = generateEs256KeyPair();
+  const card = { name: "Concierge", description: "Reservations", version: "1.0.0" };
+  const cardUrl = "https://agent.example/.well-known/agent-card.json";
+  const targetUrl = "https://recipient.example/a2a";
+  const jku = "https://agent.example/.well-known/jwks.json";
+  const error = { name: "TypeError", message: "typ must be a non-empty string" };
+  for (const invalid of ["", 123, null]) {
+    const typ = invalid as string; // Exercise invalid input from untyped callers.
+    assert.throws(() => signAgentCard(card, { privateKey, kid, jku, typ }), error);
+    assert.throws(() => mintInboundRequestToken({ cardUrl, targetUrl, privateKey, kid, typ }), error);
+    const client = createPomiInboundClient({
+      cardUrl,
+      privateKey,
+      kid,
+      jwtTyp: typ,
+      fetchFn: async () => assert.fail("invalid typ must not send a request"),
+    });
+    await assert.rejects(client.sendMessage({ targetUrl, text: "hello" }), error);
+  }
+});
