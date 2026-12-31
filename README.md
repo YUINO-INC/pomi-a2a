@@ -188,6 +188,8 @@ const reply = await client.sendMessage({
 });
 ```
 
+For peers that need different v1.0 wire formatting, see the [opt-in SDK options](./spec/inbound-a2a.md#opt-in-sdk-formatting-for-a2a-v10-peers). The defaults above are unchanged.
+
 ### 3. Verify a Pomi-Issued Acorn World Passport on Base Mainnet (`eip155:8453`)
 
 Reject third-party gifted-token impersonation against contract `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` (live Pomi Issuer ID **`1243757`**, wallet `0xb17f5fd63e4fa07d996133832f3c08e9371579e9`) using Pomi's canonical 3-way on-chain ABI checks — `ownerOf(uint256)` (`0x6352211e`), `tokenURI(uint256)` (`0xc87b56dd`), and `getMetadata(uint256,string)` (`0xcb4799f2`) with key `"agentWallet"` (Base Mainnet's deployed contract also exposes `getAgentWallet(uint256)` at `0x00339509` returning the exact same wallet address):

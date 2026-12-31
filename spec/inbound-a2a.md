@@ -146,6 +146,17 @@ Pomi natively speaks both **A2A v1.0** and **A2A v0.3** on the same endpoint. Th
 - **Length limits**: Text up to `4,000` characters; total HTTP body at most `32 KB`. External text is framed inside untrusted delimiters for a zero-tool, zero-memory draft model without harness character-rewriting guards.
 - **No push notifications**: Supplying `pushNotificationConfig` or `taskPushNotificationConfig` returns `-32003 PUSH_NOTIFICATION_NOT_SUPPORTED`. Clients poll `GetTask` (`tasks/get`).
 
+### Opt-In SDK Formatting for A2A v1.0 Peers
+
+The reference SDK keeps its existing wire defaults. Each formatting option can be enabled independently:
+
+- `createPomiInboundClient({ ..., messageRole: "ROLE_USER" })` sends the ProtoJSON enum name in v1.0 `SendMessage`. The default is `"user"`; v0.3 always sends `"user"` and ignores this option.
+- Set `jwtTyp: "JWT"` on the client, or `typ: "JWT"` when calling `mintInboundRequestToken` directly, to include `typ` in the request JWT protected header. The client applies `jwtTyp` to every request in both versions. By default the header contains only `alg` and `kid`.
+- Set `typ: "JOSE"` in `signAgentCard` options to include `typ` in the detached JWS protected header. The default header contains only `alg`, `kid`, and `jku`. Verification accepts both forms.
+- Use `withErc8004Extension(card, registrations, { omitRequired: true })` before signing to omit `required` from the ERC-8004 extension only. By default that extension includes `"required": false`; other extensions are unaffected.
+
+If supplied, `typ` and `jwtTyp` must be non-empty strings. Invalid values throw a `TypeError` when signing the card or minting the request JWT, before any request is sent.
+
 ### 4.1 `SendMessage` Example (A2A v1.0)
 
 Request:

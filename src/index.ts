@@ -103,6 +103,7 @@ export {
   type AgentCardSignature,
   type AgentCardSkill,
   type CardVerificationResult,
+  type Erc8004ExtensionOptions,
   type ExternalAgentCard,
   type InboundClientOptions,
   type InboundSendHttpResult,
