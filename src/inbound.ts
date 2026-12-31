@@ -25,6 +25,12 @@ export const INBOUND_MAX_TEXT_CHARS = 4_000;
 export interface AgentCardSignature {
   protected: string;
   signature: string;
+  header?: JsonObject;
+}
+
+export interface AgentCardProvider {
+  organization: string;
+  url: string;
 }
 
 export interface AgentCardExtension {
@@ -38,12 +44,16 @@ export interface AgentCardInterface {
   url: string;
   protocolBinding: string;
   protocolVersion: string;
+  tenant?: string;
 }
 
 export interface AgentCardCapabilities {
   streaming?: boolean;
   pushNotifications?: boolean;
+  stateTransitionHistory?: boolean;
+  extendedAgentCard?: boolean;
   extensions?: AgentCardExtension[];
+  [key: string]: unknown;
 }
 
 export interface AgentCardSkill {
@@ -51,6 +61,10 @@ export interface AgentCardSkill {
   name: string;
   description: string;
   tags?: string[];
+  examples?: string[];
+  inputModes?: string[];
+  outputModes?: string[];
+  securityRequirements?: JsonObject[];
 }
 
 export interface ExternalAgentCard {
@@ -58,12 +72,23 @@ export interface ExternalAgentCard {
   description: string;
   version: string;
   url?: string;
+  provider?: AgentCardProvider;
+  documentationUrl?: string;
+  iconUrl?: string;
+  protocolVersion?: string;
+  preferredTransport?: string;
   supportedInterfaces?: AgentCardInterface[];
+  additionalInterfaces?: AgentCardInterface[];
   capabilities?: AgentCardCapabilities;
   defaultInputModes?: string[];
   defaultOutputModes?: string[];
   skills?: AgentCardSkill[];
+  securitySchemes?: JsonObject;
+  securityRequirements?: JsonObject[];
+  security?: JsonObject[];
+  supportsAuthenticatedExtendedCard?: boolean;
   signatures?: AgentCardSignature[];
+  [key: string]: unknown;
 }
 
 export interface SignedAgentCard extends ExternalAgentCard {
@@ -228,31 +253,52 @@ export interface PublishedJwksDocument {
   keys: PublishedEcJwk[];
 }
 
+const MAX_CARD_CLONE_DEPTH = 64;
+
+function isUnsafeObjectKey(key: string): boolean {
+  return key === "__proto__" || key === "constructor" || key === "prototype";
+}
+
+function cloneCardValue(value: unknown, depth: number): unknown {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (depth > MAX_CARD_CLONE_DEPTH) {
+    throw new RangeError("Agent Card nesting depth exceeds limit");
+  }
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    for (let i = 0; i < value.length; i++) {
+      out.push(cloneCardValue(value[i], depth + 1));
+    }
+    return out;
+  }
+  const src = value as JsonObject;
+  const out: JsonObject = {};
+  for (const key of Object.keys(src)) {
+    if (isUnsafeObjectKey(key)) {
+      continue;
+    }
+    const prop = src[key];
+    if (prop !== undefined) {
+      out[key] = cloneCardValue(prop, depth + 1);
+    }
+  }
+  return out;
+}
+
 function copyUnsignedCard(card: ExternalAgentCard): ExternalAgentCard {
-  const copy: ExternalAgentCard = {
-    name: card.name,
-    description: card.description,
-    version: card.version,
-  };
-  if (card.url !== undefined) {
-    copy.url = card.url;
+  const copy: JsonObject = {};
+  for (const key of Object.keys(card)) {
+    if (key === "signatures" || isUnsafeObjectKey(key)) {
+      continue;
+    }
+    const prop = card[key];
+    if (prop !== undefined) {
+      copy[key] = cloneCardValue(prop, 1);
+    }
   }
-  if (card.supportedInterfaces !== undefined) {
-    copy.supportedInterfaces = card.supportedInterfaces;
-  }
-  if (card.capabilities !== undefined) {
-    copy.capabilities = card.capabilities;
-  }
-  if (card.defaultInputModes !== undefined) {
-    copy.defaultInputModes = card.defaultInputModes;
-  }
-  if (card.defaultOutputModes !== undefined) {
-    copy.defaultOutputModes = card.defaultOutputModes;
-  }
-  if (card.skills !== undefined) {
-    copy.skills = card.skills;
-  }
-  return copy;
+  return copy as ExternalAgentCard;
 }
 
 /** Attaches an ERC-8004 registration extension to an Agent Card before signing. */
@@ -260,10 +306,15 @@ export function withErc8004Extension(
   card: ExternalAgentCard,
   registrations: readonly Erc8004RegistrationRef[],
 ): ExternalAgentCard {
+  const next = copyUnsignedCard(card);
+  const prevCaps =
+    next.capabilities && typeof next.capabilities === "object" && !Array.isArray(next.capabilities)
+      ? next.capabilities
+      : undefined;
+  const prevExtensions = Array.isArray(prevCaps?.extensions) ? prevCaps.extensions : [];
   const extensions: AgentCardExtension[] = [];
-  const prevExtensions = card.capabilities?.extensions ?? [];
   for (const ext of prevExtensions) {
-    if (ext.uri !== ERC8004_EXTENSION_URI) {
+    if (ext && typeof ext === "object" && ext.uri !== ERC8004_EXTENSION_URI) {
       extensions.push(ext);
     }
   }
@@ -282,11 +333,16 @@ export function withErc8004Extension(
     },
   });
 
-  const next = copyUnsignedCard(card);
-  next.capabilities = {
-    ...(card.capabilities ?? {}),
-    extensions,
-  };
+  const nextCapabilities: AgentCardCapabilities = {};
+  if (prevCaps) {
+    for (const key of Object.keys(prevCaps)) {
+      if (!isUnsafeObjectKey(key) && prevCaps[key] !== undefined) {
+        nextCapabilities[key] = prevCaps[key];
+      }
+    }
+  }
+  nextCapabilities.extensions = extensions;
+  next.capabilities = nextCapabilities;
   return next;
 }
 
@@ -370,7 +426,7 @@ export async function verifySignedAgentCard(input: VerifySignedAgentCardInput): 
 
   const unsigned: JsonObject = {};
   for (const k of Object.keys(cardObj)) {
-    if (k !== "signatures") {
+    if (k !== "signatures" && !isUnsafeObjectKey(k)) {
       unsigned[k] = cardObj[k];
     }
   }
