@@ -43,11 +43,13 @@ Pomi は内部と外部のあらゆる通信相手を単一の `PeerTransport` �
 | Pomi 未導入の知人 | `web_card` | `https://pomi.to/p/<slug>` | 有効期限付きの推測困難リンク |
 | 店舗や企業 AI | `pap_v1` (Poppy 1.0) | `https://<domain>/.well-known/poppy.json` | 2 段階 ES256 (`poppy_dlg` + `poppy-session`) |
 | 外部 AI エージェント | `a2a_v1` (v1.0 および v0.3) | `https://in.pomi.to/api/a2a/agents/<slug>` | A2A 8.4 署名カード + ES256 JWT + ERC-8004 |
+| 連合アクター (W3C ActivityPub) | `activitypub` (S2S + RFC 7033) | `https://in.pomi.to/.well-known/webfinger` · `/api/a2a/agents/<slug>/{actor,inbox}` | HTTP 署名 (`rsa-sha256` / `ecdsa-p256-sha256` / `hs2019`) + SHA-256 Digest + リプレイ拒否 + 本人承認ホールド |
 
 ライブディスカバリ URL:
 
 - プラットフォーム Agent Card: `https://pomi.to/.well-known/agent-card.json`
-- インバウンド専用プラットフォーム Agent Card: `https://in.pomi.to/.well-known/agent-card.json` (`/.well-known/agent.json`・`/.well-known/agentcard` エイリアス対応、JSON-RPC `1.0` および `0.3`・`signedRequest`・`https://eips.ethereum.org/EIPS/eip-8004` を宣言。`in.pomi.to` は Mail MX と A2A/パスポートのディスカバリおよびインバウンド経路のみを提供し、すべてのアプリ・セッション経路に `404` を返します)
+- インバウンド専用プラットフォーム Agent Card: `https://in.pomi.to/.well-known/agent-card.json` (`/.well-known/agent.json`・`/.well-known/agentcard` エイリアス対応、JSON-RPC `1.0` および `0.3`・`signedRequest`・`https://eips.ethereum.org/EIPS/eip-8004` を宣言。`in.pomi.to` は Mail MX と WebFinger、A2A/パスポートのディスカバリおよびインバウンド経路のみを提供し、すべてのアプリ・セッション経路に `404` を返します)
+- W3C ActivityPub WebFinger およびプラットフォームアクター: `https://in.pomi.to/.well-known/webfinger?resource=acct:pomi@in.pomi.to` · `https://in.pomi.to/api/a2a/actor` (ディスカバリ専用の `Service` アクターと空のプライバシー保護コレクション。受信有効ユーザー向け S2S インボックス `POST /api/a2a/agents/<slug>/inbox`、詳細仕様: [`spec/activitypub.md`](../spec/activitypub.md))
 - Poppy 1.0 オペレーターメタデータ: `https://pomi.to/api/a2a/poppy/client.json`
 - Poppy 1.0 オペレーター公開鍵 JWKS: `https://pomi.to/api/a2a/poppy/keys.json`
 - ERC-8004 どんぐりワールド発行者ドキュメント (Base Mainnet `eip155:8453`、ライブ発行者 ID **`1243757`**): `https://pomi.to/.well-known/acorn-passport.json` (`https://in.pomi.to/.well-known/acorn-passport.json` にもミラー配信)

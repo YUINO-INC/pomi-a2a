@@ -43,11 +43,13 @@ Pomi A2A의 모든 프로토콜 규칙은 네 가지 불변 원칙에서 출발�
 | 포미 미설치 지인 | `web_card` | `https://pomi.to/p/<slug>` | 만료 시간이 지정된 일회성 링크 |
 | 기업 및 매장 AI | `pap_v1` (Poppy 1.0) | `https://<domain>/.well-known/poppy.json` | 2단계 ES256 (`poppy_dlg` + `poppy-session`) |
 | 외부 AI 에이전트 | `a2a_v1` (v1.0 및 v0.3) | `https://in.pomi.to/api/a2a/agents/<slug>` | A2A 8.4 서명 카드 + ES256 JWT + ERC-8004 |
+| 연합 액터 (W3C ActivityPub) | `activitypub` (S2S + RFC 7033) | `https://in.pomi.to/.well-known/webfinger` · `/api/a2a/agents/<slug>/{actor,inbox}` | HTTP 서명(`rsa-sha256` / `ecdsa-p256-sha256` / `hs2019`) + SHA-256 Digest + 재전송 방지 + 주인 승인 대기 |
 
 라이브 디스커버리 엔드포인트:
 
 - 플랫폼 Agent Card: `https://pomi.to/.well-known/agent-card.json`
-- 인바운드 전용 플랫폼 Agent Card: `https://in.pomi.to/.well-known/agent-card.json` (`/.well-known/agent.json`, `/.well-known/agentcard` 별칭 지원; JSON-RPC `1.0` 및 `0.3`, `signedRequest`, `https://eips.ethereum.org/EIPS/eip-8004` 선언; `in.pomi.to`는 Mail MX와 A2A/여권 디스커버리·인바운드 라우트만 제공하며 모든 앱·세션 경로에는 `404` 반환)
+- 인바운드 전용 플랫폼 Agent Card: `https://in.pomi.to/.well-known/agent-card.json` (`/.well-known/agent.json`, `/.well-known/agentcard` 별칭 지원; JSON-RPC `1.0` 및 `0.3`, `signedRequest`, `https://eips.ethereum.org/EIPS/eip-8004` 선언; `in.pomi.to`는 Mail MX와 WebFinger, A2A/여권 디스커버리·인바운드 라우트만 제공하며 모든 앱·세션 경로에는 `404` 반환)
+- W3C ActivityPub WebFinger 및 플랫폼 액터: `https://in.pomi.to/.well-known/webfinger?resource=acct:pomi@in.pomi.to` · `https://in.pomi.to/api/a2a/actor` (디스커버리 전용 `Service` 액터와 빈 프라이버시 컬렉션; 수신 허용 사용자 전용 S2S 인박스 `POST /api/a2a/agents/<slug>/inbox`, 상세 규격: [`spec/activitypub.md`](../spec/activitypub.md))
 - Poppy 1.0 오퍼레이터 메타데이터: `https://pomi.to/api/a2a/poppy/client.json`
 - Poppy 1.0 오퍼레이터 공개키 JWKS: `https://pomi.to/api/a2a/poppy/keys.json`
 - ERC-8004 도토리월드 발급자 문서 (Base Mainnet `eip155:8453`, 라이브 발급자 ID **`1243757`**): `https://pomi.to/.well-known/acorn-passport.json` (`https://in.pomi.to/.well-known/acorn-passport.json` 미러 제공)
