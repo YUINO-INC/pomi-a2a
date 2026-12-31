@@ -1,14 +1,24 @@
 import assert from "node:assert/strict";
+import { constants, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { test } from "node:test";
 import {
   ReplayCache,
   createPoppyOperator,
   generateEs256KeyPair,
+  importPublicEcJwk,
   mintInboundRequestToken,
+  parseCompactJws,
+  signCompactJws,
+  verifyCompactJws,
   verifyInboundRequestToken,
   verifyPoppyRequest,
 } from "../src/index.ts";
-import type { ReplayStore } from "../src/jws.ts";
+import {
+  importPublicRsaJwk,
+  parseCompactJwsWithAlgs,
+  rsaJwkThumbprint,
+  type ReplayStore,
+} from "../src/jws.ts";
 
 test("ReplayCache fails closed under cache-flooding attack and never evicts unexpired jtis", () => {
   const cache: ReplayStore = new ReplayCache(16);
@@ -335,4 +345,196 @@ test("Inbound request verification fails closed under ReplayCache flooding and b
     nowMs,
   });
   assert.deepEqual(victimReplay, { ok: false, code: "used" });
+});
+
+function b64Json(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+}
+
+function signPs384(
+  header: Record<string, unknown>,
+  claims: Record<string, unknown>,
+  privateKey: ReturnType<typeof generateKeyPairSync>["privateKey"],
+  saltLength = 48,
+): string {
+  const signingInput = `${b64Json(header)}.${b64Json(claims)}`;
+  const sig = sign("sha384", Buffer.from(signingInput, "utf8"), {
+    key: privateKey,
+    padding: constants.RSA_PKCS1_PSS_PADDING,
+    saltLength,
+  }).toString("base64url");
+  return `${signingInput}.${sig}`;
+}
+
+test("parseCompactJws defaults strictly to ES256 while opt-in PS384 verifies RSA-PSS SHA-384 with 48-byte salt", () => {
+  const rsa3072 = generateKeyPairSync("rsa", { modulusLength: 3072 });
+  const rsa2048 = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const rsa1024 = generateKeyPairSync("rsa", { modulusLength: 1024 });
+  const ec256 = generateEs256KeyPair();
+  const ec384 = generateKeyPairSync("ec", { namedCurve: "P-384" });
+
+  const ps384Token = signPs384(
+    { alg: "PS384", typ: "poppy-delegation+jwt", kid: "rsa-3072" },
+    { iss: "https://agent.example/client.json", jti: "dlg-1" },
+    rsa3072.privateKey,
+  );
+  const es256Token = signCompactJws(
+    { typ: "poppy-delegation+jwt", kid: ec256.kid },
+    { iss: "https://agent.example/client.json", jti: "dlg-2" },
+    ec256.privateKey,
+  );
+
+  // Default parseCompactJws stays strictly ES256-only
+  assert.equal(parseCompactJws(ps384Token), null);
+  assert.equal(parseCompactJws(ps384Token, {}), null);
+  assert.equal(parseCompactJws(es256Token, { allowedAlgs: [] }), null);
+  const parsedEs = parseCompactJws(es256Token);
+  assert.ok(parsedEs);
+  assert.equal(parsedEs.verify(ec256.publicKey), true);
+
+  // Opt-in PS384 parses and verifies cleanly for >= 2048-bit RSA keys
+  const parsedPs = parseCompactJwsWithAlgs(ps384Token, ["ES256", "PS384"]);
+  assert.ok(parsedPs);
+  assert.equal(parsedPs.header.alg, "PS384");
+  assert.equal(parsedPs.verify(rsa3072.publicKey), true);
+
+  const ps384Token2048 = signPs384(
+    { alg: "PS384", kid: "rsa-2048" },
+    { iss: "https://agent.example/client.json" },
+    rsa2048.privateKey,
+  );
+  const parsedPs2048 = parseCompactJws(ps384Token2048, { allowedAlgs: ["PS384"] });
+  assert.ok(parsedPs2048);
+  assert.equal(parsedPs2048.verify(rsa2048.publicKey), true);
+
+  // Tampered payload fails verification
+  const [rawH, , rawS] = ps384Token.split(".");
+  const tampered = parseCompactJwsWithAlgs(
+    `${rawH}.${b64Json({ iss: "https://evil.example/client.json", jti: "dlg-1" })}.${rawS}`,
+    ["ES256", "PS384"],
+  );
+  assert.ok(tampered);
+  assert.equal(tampered.verify(rsa3072.publicKey), false);
+
+  // Wrong PSS salt lengths (0, 32, 47, 49, 64) fail verification
+  for (const badSalt of [0, 32, 47, 49, 64]) {
+    const badSaltToken = signPs384(
+      { alg: "PS384", kid: "rsa-3072" },
+      { iss: "https://agent.example/client.json" },
+      rsa3072.privateKey,
+      badSalt,
+    );
+    const parsedBadSalt = parseCompactJwsWithAlgs(badSaltToken, ["PS384"]);
+    assert.ok(parsedBadSalt);
+    assert.equal(parsedBadSalt.verify(rsa3072.publicKey), false);
+  }
+
+  // PKCS1 v1.5 (RS384) signature under alg=PS384 fails verification
+  const rs384Input = `${b64Json({ alg: "PS384", kid: "rsa-3072" })}.${b64Json({ iss: "x" })}`;
+  const rs384Sig = sign("sha384", Buffer.from(rs384Input, "utf8"), {
+    key: rsa3072.privateKey,
+    padding: constants.RSA_PKCS1_PADDING,
+  }).toString("base64url");
+  const parsedRs384AsPs = parseCompactJwsWithAlgs(`${rs384Input}.${rs384Sig}`, ["PS384"]);
+  assert.ok(parsedRs384AsPs);
+  assert.equal(parsedRs384AsPs.verify(rsa3072.publicKey), false);
+
+  // Weak RSA (< 2048 bits) fails verification even with a mathematically valid PS384 signature
+  const weakToken = signPs384(
+    { alg: "PS384", kid: "rsa-1024" },
+    { iss: "https://agent.example/client.json" },
+    rsa1024.privateKey,
+  );
+  const parsedWeak = parseCompactJwsWithAlgs(weakToken, ["PS384"]);
+  assert.ok(parsedWeak);
+  assert.equal(parsedWeak.verify(rsa1024.publicKey), false);
+
+  // Key/alg confusion and private-key misuse fail closed
+  assert.equal(verifyCompactJws(parsedPs, ec256.publicKey), false);
+  assert.equal(verifyCompactJws(parsedPs, rsa3072.privateKey), false);
+  assert.equal(verifyCompactJws(parsedEs, rsa3072.publicKey), false);
+  assert.equal(verifyCompactJws(parsedEs, ec384.publicKey), false);
+  assert.equal(verifyCompactJws(parsedEs, ec256.privateKey), false);
+
+  // Unsupported algorithms and crit headers are rejected at parse time
+  for (const badAlg of ["RS256", "RS384", "PS256", "PS512", "ES384", "HS256", "none"]) {
+    const token = `${b64Json({ alg: badAlg, kid: "k1" })}.${b64Json({ a: 1 })}.AAAA`;
+    assert.equal(parseCompactJwsWithAlgs(token, ["ES256", "PS384"]), null);
+  }
+  const critToken = signPs384(
+    { alg: "PS384", kid: "rsa-3072", crit: ["exp"] },
+    { iss: "https://agent.example/client.json" },
+    rsa3072.privateKey,
+  );
+  assert.equal(parseCompactJwsWithAlgs(critToken, ["ES256", "PS384"]), null);
+
+  // DER-encoded ECDSA signature is rejected under ES256 (must be 64-byte IEEE P1363)
+  const derInput = `${b64Json({ alg: "ES256", kid: ec256.kid })}.${b64Json({ a: 1 })}`;
+  const derSig = sign("sha256", Buffer.from(derInput, "utf8"), {
+    key: ec256.privateKey,
+    dsaEncoding: "der",
+  }).toString("base64url");
+  const parsedDer = parseCompactJws(`${derInput}.${derSig}`);
+  assert.ok(parsedDer);
+  assert.equal(parsedDer.verify(ec256.publicKey), false);
+});
+
+test("importPublicRsaJwk and importPublicEcJwk enforce key strength, alg, use, and public-only import", () => {
+  const rsa3072 = generateKeyPairSync("rsa", { modulusLength: 3072 });
+  const rsa1024 = generateKeyPairSync("rsa", { modulusLength: 1024 });
+  const ec256 = generateEs256KeyPair();
+
+  const rsaPubJwk = rsa3072.publicKey.export({ format: "jwk" });
+  const rsaPrivJwk = rsa3072.privateKey.export({ format: "jwk" });
+  const rsaWeakJwk = rsa1024.publicKey.export({ format: "jwk" });
+
+  // Valid RSA JWK with explicit kid, use=sig, alg=PS384
+  const impExplicit = importPublicRsaJwk({
+    kty: "RSA",
+    n: rsaPubJwk.n,
+    e: rsaPubJwk.e,
+    kid: "op-rsa-1",
+    use: "sig",
+    alg: "PS384",
+  });
+  assert.ok(impExplicit);
+  assert.equal(impExplicit.kid, "op-rsa-1");
+  assert.equal(impExplicit.key.type, "public");
+
+  // Valid RSA JWK omitting kid/use/alg computes RFC 7638 RSA thumbprint
+  const impThumb = importPublicRsaJwk({ kty: "RSA", n: rsaPubJwk.n, e: rsaPubJwk.e });
+  assert.ok(impThumb);
+  assert.equal(
+    impThumb.kid,
+    rsaJwkThumbprint({ kty: "RSA", n: String(rsaPubJwk.n), e: String(rsaPubJwk.e) }),
+  );
+
+  // Private fields in a JWKS entry are ignored so imported key is strictly public
+  const impStripped = importPublicRsaJwk({ ...rsaPrivJwk, kid: "stripped" });
+  assert.ok(impStripped);
+  assert.equal(impStripped.key.type, "public");
+
+  // Weak RSA (< 2048 bits), wrong alg, wrong use, wrong key_ops, invalid exponents, and padded base64 are rejected
+  assert.equal(importPublicRsaJwk({ kty: "RSA", n: rsaWeakJwk.n, e: rsaWeakJwk.e, kid: "weak" }), null);
+  assert.equal(importPublicRsaJwk({ kty: "RSA", n: rsaPubJwk.n, e: rsaPubJwk.e, alg: "RS256" }), null);
+  assert.equal(importPublicRsaJwk({ kty: "RSA", n: rsaPubJwk.n, e: rsaPubJwk.e, alg: "RS384" }), null);
+  assert.equal(importPublicRsaJwk({ kty: "RSA", n: rsaPubJwk.n, e: rsaPubJwk.e, alg: "PS256" }), null);
+  assert.equal(importPublicRsaJwk({ kty: "RSA", n: rsaPubJwk.n, e: rsaPubJwk.e, use: "enc" }), null);
+  assert.equal(importPublicRsaJwk({ kty: "RSA", n: rsaPubJwk.n, e: rsaPubJwk.e, key_ops: ["encrypt"] }), null);
+  assert.equal(importPublicRsaJwk({ kty: "RSA", n: rsaPubJwk.n, e: "AQ" }), null); // e = 1
+  assert.equal(importPublicRsaJwk({ kty: "RSA", n: rsaPubJwk.n, e: "Ag" }), null); // e = 2 (even)
+  assert.equal(importPublicRsaJwk({ kty: "RSA", n: `${String(rsaPubJwk.n)}=`, e: rsaPubJwk.e }), null);
+
+  // EC JWK rejects wrong alg/use/key_ops while accepting valid P-256 sig keys
+  assert.ok(importPublicEcJwk(ec256.publishedJwk));
+  assert.equal(importPublicEcJwk({ ...ec256.jwk, alg: "PS384" }), null);
+  assert.equal(importPublicEcJwk({ ...ec256.jwk, use: "enc" }), null);
+  assert.equal(importPublicEcJwk({ ...ec256.jwk, key_ops: ["deriveKey"] }), null);
+
+  // Validated RSA public key works with createPublicKey round-trip
+  const roundTripped = createPublicKey({
+    key: { kty: "RSA", n: impExplicit.jwk.n, e: impExplicit.jwk.e },
+    format: "jwk",
+  });
+  assert.equal(roundTripped.asymmetricKeyType, "rsa");
 });

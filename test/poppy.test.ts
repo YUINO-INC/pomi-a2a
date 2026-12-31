@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { constants, generateKeyPairSync, sign } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { createPoppyMerchantServer } from "../examples/poppy-merchant/server.ts";
@@ -268,4 +269,272 @@ test("createOperatorJwksResolver validates origin matching and resolves P-256 ke
   const resolved = await resolver(operator.clientId, kp.kid);
   assert.ok(resolved);
   assert.equal(await resolver(operator.clientId, "unknown_kid"), null);
+});
+
+function b64Json(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+}
+
+function signPs384Jwt(
+  header: Record<string, unknown>,
+  claims: Record<string, unknown>,
+  privateKey: ReturnType<typeof generateKeyPairSync>["privateKey"],
+  saltLength = 48,
+): string {
+  const signingInput = `${b64Json(header)}.${b64Json(claims)}`;
+  const sig = sign("sha384", Buffer.from(signingInput, "utf8"), {
+    key: privateKey,
+    padding: constants.RSA_PKCS1_PSS_PADDING,
+    saltLength,
+  }).toString("base64url");
+  return `${signingInput}.${sig}`;
+}
+
+test("Poppy 1.0 accepts PS384-signed delegations (section 5.2) via direct resolver and JWKS, while rejecting algorithm confusion", async () => {
+  const nowMs = Date.parse("2026-12-28T12:15:00.000Z");
+  const nowSec = Math.floor(nowMs / 1_000);
+  const clientId = "https://agent.example/client.json";
+  const jwksUri = "https://agent.example/keys.json";
+  const company = "https://shop.example";
+  const url = `${company}/poppy/conversations`;
+
+  const delegated = generateEs256KeyPair();
+  const delegationClaims = {
+    iss: clientId,
+    cnf: { jwk: delegated.jwk },
+    iat: nowSec,
+    exp: nowSec + 3_600,
+    jti: "dlg-1",
+  };
+
+  function sessionWith(delegation: string, jti: string): string {
+    return signCompactJws(
+      { typ: "poppy-session+jwt", kid: delegated.kid, poppy_dlg: delegation },
+      { iss: clientId, aud: company, sid: "s-1", sub: "u-1", htm: "POST", htu: url, iat: nowSec, jti },
+      delegated.privateKey,
+    );
+  }
+
+  // 1. Exact Issue #9 repro: ES256 control + RSA 3072 PS384 delegation both verify ok
+  const ecOperator = generateEs256KeyPair();
+  const rsaOperator = generateKeyPairSync("rsa", { modulusLength: 3072 });
+  const rsaWeak = generateKeyPairSync("rsa", { modulusLength: 1024 });
+
+  const es256Delegation = signCompactJws(
+    { typ: "poppy-delegation+jwt", kid: ecOperator.kid },
+    delegationClaims,
+    ecOperator.privateKey,
+  );
+  const ps384Delegation = signPs384Jwt(
+    { alg: "PS384", typ: "poppy-delegation+jwt", kid: "op-rsa-1" },
+    delegationClaims,
+    rsaOperator.privateKey,
+  );
+
+  const esRes = await verifyPoppyRequest({
+    headers: { "poppy-version": "1.0", "poppy-session": sessionWith(es256Delegation, "jti-es") },
+    method: "POST",
+    url,
+    expectedAudience: company,
+    resolveOperatorKey: () => ecOperator.publicKey,
+    nowMs,
+  });
+  assert.equal(esRes.ok, true);
+
+  const psRes = await verifyPoppyRequest({
+    headers: { "poppy-version": "1.0", "poppy-session": sessionWith(ps384Delegation, "jti-ps") },
+    method: "POST",
+    url,
+    expectedAudience: company,
+    resolveOperatorKey: () => rsaOperator.publicKey,
+    nowMs,
+  });
+  assert.equal(psRes.ok, true);
+  assert.equal(psRes.session.issuer, clientId);
+  assert.equal(psRes.session.subject, "u-1");
+  assert.equal(psRes.session.sessionId, "s-1");
+  assert.equal(psRes.session.delegationExpiresAt, nowSec + 3_600);
+
+  // 2. JWKS resolver loads both EC P-256 and RSA (>= 2048-bit) keys and skips weak/non-PS384 RSA keys
+  const rsaPubJwk = rsaOperator.publicKey.export({ format: "jwk" });
+  const rsaWeakJwk = rsaWeak.publicKey.export({ format: "jwk" });
+  const mockFetch: HttpFetch = async (input: string) => {
+    if (input === clientId) {
+      return new Response(JSON.stringify({ client_id: clientId, jwks_uri: jwksUri }), { status: 200 });
+    }
+    if (input === jwksUri) {
+      return new Response(
+        JSON.stringify({
+          keys: [
+            ecOperator.publishedJwk,
+            { kty: "RSA", n: rsaPubJwk.n, e: rsaPubJwk.e, kid: "op-rsa-1", use: "sig", alg: "PS384" },
+            { kty: "RSA", n: rsaPubJwk.n, e: rsaPubJwk.e, kid: "op-rsa-no-alg" },
+            { kty: "RSA", n: rsaPubJwk.n, e: rsaPubJwk.e, kid: "op-rsa-rs256", use: "sig", alg: "RS256" },
+            { kty: "RSA", n: rsaWeakJwk.n, e: rsaWeakJwk.e, kid: "op-rsa-weak", use: "sig", alg: "PS384" },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const jwksResolver = createOperatorJwksResolver({ fetchFn: mockFetch });
+
+  const psJwksRes = await verifyPoppyRequest({
+    headers: { "poppy-version": "1.0", "poppy-session": sessionWith(ps384Delegation, "jti-jwks-ps") },
+    method: "POST",
+    url,
+    expectedAudience: company,
+    resolveOperatorKey: jwksResolver,
+    nowMs,
+  });
+  assert.equal(psJwksRes.ok, true);
+
+  const psNoAlgDelegation = signPs384Jwt(
+    { alg: "PS384", typ: "poppy-delegation+jwt", kid: "op-rsa-no-alg" },
+    delegationClaims,
+    rsaOperator.privateKey,
+  );
+  const psNoAlgRes = await verifyPoppyRequest({
+    headers: { "poppy-version": "1.0", "poppy-session": sessionWith(psNoAlgDelegation, "jti-jwks-no-alg") },
+    method: "POST",
+    url,
+    expectedAudience: company,
+    resolveOperatorKey: jwksResolver,
+    nowMs,
+  });
+  assert.equal(psNoAlgRes.ok, true);
+
+  // Weak RSA and RS256-tagged RSA keys are never imported by OperatorJwksCache
+  assert.equal(await jwksResolver(clientId, "op-rsa-rs256"), null);
+  assert.equal(await jwksResolver(clientId, "op-rsa-weak"), null);
+
+  // 3. Adversarial: Session JWT MUST remain ES256-only (PS384 on poppy-session is rejected)
+  const ps384Session = signPs384Jwt(
+    { alg: "PS384", typ: "poppy-session+jwt", kid: "op-rsa-1", poppy_dlg: ps384Delegation },
+    { iss: clientId, aud: company, sid: "s-1", sub: "u-1", htm: "POST", htu: url, iat: nowSec, jti: "jti-bad-sess" },
+    rsaOperator.privateKey,
+  );
+  const badSessRes = await verifyPoppyRequest({
+    headers: { "poppy-version": "1.0", "poppy-session": ps384Session },
+    method: "POST",
+    url,
+    expectedAudience: company,
+    resolveOperatorKey: () => rsaOperator.publicKey,
+    nowMs,
+  });
+  assert.equal(badSessRes.ok, false);
+  assert.equal(badSessRes.code, "invalid_session");
+
+  // 4. Adversarial: RS256 / RS384 / none delegations are rejected
+  for (const badAlg of ["RS256", "RS384", "none"]) {
+    const signingInput = `${b64Json({ alg: badAlg, typ: "poppy-delegation+jwt", kid: "op-rsa-1" })}.${b64Json(delegationClaims)}`;
+    const sig =
+      badAlg === "none"
+        ? "AAAA"
+        : sign(badAlg === "RS256" ? "sha256" : "sha384", Buffer.from(signingInput, "utf8"), {
+            key: rsaOperator.privateKey,
+            padding: constants.RSA_PKCS1_PADDING,
+          }).toString("base64url");
+    const res = await verifyPoppyRequest({
+      headers: { "poppy-version": "1.0", "poppy-session": sessionWith(`${signingInput}.${sig}`, `jti-${badAlg}`) },
+      method: "POST",
+      url,
+      expectedAudience: company,
+      resolveOperatorKey: () => rsaOperator.publicKey,
+      nowMs,
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "invalid_delegation");
+  }
+
+  // 5. Adversarial: Weak RSA (< 2048 bits) delegation is rejected even when returned by custom resolver
+  const weakDelegation = signPs384Jwt(
+    { alg: "PS384", typ: "poppy-delegation+jwt", kid: "op-rsa-weak" },
+    delegationClaims,
+    rsaWeak.privateKey,
+  );
+  const weakRes = await verifyPoppyRequest({
+    headers: { "poppy-version": "1.0", "poppy-session": sessionWith(weakDelegation, "jti-weak") },
+    method: "POST",
+    url,
+    expectedAudience: company,
+    resolveOperatorKey: () => rsaWeak.publicKey,
+    nowMs,
+  });
+  assert.equal(weakRes.ok, false);
+  assert.equal(weakRes.code, "invalid_signature");
+
+  // 6. Adversarial: Key/alg mismatch (EC key for PS384, RSA key for ES256) fails
+  const ecForPs = await verifyPoppyRequest({
+    headers: { "poppy-version": "1.0", "poppy-session": sessionWith(ps384Delegation, "jti-mismatch-1") },
+    method: "POST",
+    url,
+    expectedAudience: company,
+    resolveOperatorKey: () => ecOperator.publicKey,
+    nowMs,
+  });
+  assert.equal(ecForPs.ok, false);
+  assert.equal(ecForPs.code, "invalid_signature");
+
+  const rsaForEs = await verifyPoppyRequest({
+    headers: { "poppy-version": "1.0", "poppy-session": sessionWith(es256Delegation, "jti-mismatch-2") },
+    method: "POST",
+    url,
+    expectedAudience: company,
+    resolveOperatorKey: () => rsaOperator.publicKey,
+    nowMs,
+  });
+  assert.equal(rsaForEs.ok, false);
+  assert.equal(rsaForEs.code, "invalid_signature");
+
+  // 7. Adversarial: Wrong salt length (32 and 64) and tampered delegation payload fail
+  for (const badSalt of [32, 64]) {
+    const badSaltDlg = signPs384Jwt(
+      { alg: "PS384", typ: "poppy-delegation+jwt", kid: "op-rsa-1" },
+      delegationClaims,
+      rsaOperator.privateKey,
+      badSalt,
+    );
+    const res = await verifyPoppyRequest({
+      headers: { "poppy-version": "1.0", "poppy-session": sessionWith(badSaltDlg, `jti-salt-${badSalt}`) },
+      method: "POST",
+      url,
+      expectedAudience: company,
+      resolveOperatorKey: () => rsaOperator.publicKey,
+      nowMs,
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "invalid_signature");
+  }
+
+  const [dlgHead, , dlgSig] = ps384Delegation.split(".");
+  const tamperedDlg = `${dlgHead}.${b64Json({ ...delegationClaims, exp: nowSec + 7_200 })}.${dlgSig}`;
+  const tamperedRes = await verifyPoppyRequest({
+    headers: { "poppy-version": "1.0", "poppy-session": sessionWith(tamperedDlg, "jti-tampered") },
+    method: "POST",
+    url,
+    expectedAudience: company,
+    resolveOperatorKey: () => rsaOperator.publicKey,
+    nowMs,
+  });
+  assert.equal(tamperedRes.ok, false);
+  assert.equal(tamperedRes.code, "invalid_signature");
+
+  // 8. Adversarial: RSA key in cnf.jwk (delegated key) is rejected — delegated keys remain P-256 only
+  const rsaCnfDlg = signPs384Jwt(
+    { alg: "PS384", typ: "poppy-delegation+jwt", kid: "op-rsa-1" },
+    { ...delegationClaims, cnf: { jwk: { kty: "RSA", n: rsaPubJwk.n, e: rsaPubJwk.e } } },
+    rsaOperator.privateKey,
+  );
+  const rsaCnfRes = await verifyPoppyRequest({
+    headers: { "poppy-version": "1.0", "poppy-session": sessionWith(rsaCnfDlg, "jti-rsa-cnf") },
+    method: "POST",
+    url,
+    expectedAudience: company,
+    resolveOperatorKey: () => rsaOperator.publicKey,
+    nowMs,
+  });
+  assert.equal(rsaCnfRes.ok, false);
+  assert.equal(rsaCnfRes.code, "invalid_delegation");
 });

@@ -9,13 +9,16 @@ import type { JsonObject } from "./jcs.ts";
 import {
   generateEs256KeyPair,
   importPublicEcJwk,
+  importPublicRsaJwk,
   jwkThumbprint,
   parseCompactJws,
+  parseCompactJwsWithAlgs,
   randomId,
   signCompactJws,
   type Es256KeyPair,
   type PublicEcJwk,
   type PublishedEcJwk,
+  type SupportedJwsAlg,
 } from "./jws.ts";
 
 export const POPPY_VERSION = "1.0";
@@ -28,6 +31,8 @@ export const POPPY_DEFAULT_DELEGATION_SECONDS = 6 * 3_600;
 export const POPPY_MAX_DELEGATION_SECONDS = 24 * 3_600;
 export const POPPY_DEFAULT_CLOCK_SKEW_SECONDS = 60;
 export const POPPY_DEFAULT_MAX_SESSION_AGE_SECONDS = 300;
+
+const POPPY_DELEGATION_ALGS: readonly SupportedJwsAlg[] = ["ES256", "PS384"];
 
 export interface HeaderMap {
   [key: string]: string | string[] | undefined;
@@ -318,9 +323,9 @@ export async function verifyPoppyRequest(input: VerifyPoppyRequestInput): Promis
     return failVerification("invalid_delegation", "Missing poppy_dlg delegation JWT in session header");
   }
 
-  const delegationJws = parseCompactJws(rawDelegation);
+  const delegationJws = parseCompactJwsWithAlgs(rawDelegation, POPPY_DELEGATION_ALGS);
   if (!delegationJws || !delegationJws.payload || delegationJws.header.typ !== "poppy-delegation+jwt") {
-    return failVerification("invalid_delegation", "Malformed poppy_dlg ES256 JWT");
+    return failVerification("invalid_delegation", "Malformed poppy_dlg ES256/PS384 JWT");
   }
 
   const nowMs = input.nowMs ?? Date.now();
@@ -485,7 +490,8 @@ export class OperatorJwksCache {
     }
     const limit = jwks.keys.length < 20 ? jwks.keys.length : 20;
     for (let i = 0; i < limit; i++) {
-      const parsed = importPublicEcJwk(jwks.keys[i]);
+      const rawKey = jwks.keys[i];
+      const parsed = importPublicEcJwk(rawKey) ?? importPublicRsaJwk(rawKey);
       if (parsed) {
         out.set(parsed.kid, parsed.key);
       }

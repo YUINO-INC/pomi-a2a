@@ -57,15 +57,15 @@ Pomi publishes its operator metadata and public key set at:
 
 ### Layer A: Operator Delegation JWT (`poppy_dlg`)
 
-Embedded inside the protected header of `poppy-session`. Signed by Pomi's operator P-256 key. Contains zero user or merchant identifiers.
+Embedded inside the protected header of `poppy-session`. Signed by the operator's signing key (`ES256` P-256 or `PS384` RSA-PSS; Pomi signs with its P-256 `ES256` key). Contains zero user or merchant identifiers.
 
-Protected header:
+Protected header (example for `ES256`; `PS384` is also valid per Poppy 1.0 §5.2):
 
 ```json
 {
   "alg": "ES256",
   "typ": "poppy-delegation+jwt",
-  "kid": "<RFC 7638 thumbprint of operator key>"
+  "kid": "<RFC 7638 thumbprint or key id of operator key>"
 }
 ```
 
@@ -85,9 +85,9 @@ Claims:
 
 Validation requirements:
 
-- `alg` MUST be `ES256` (IEEE P1363 raw 64-byte signature) with no `crit` header.
+- `alg` MUST be `ES256` (P-256 ECDSA, IEEE P1363 raw 64-byte signature) or `PS384` (RSA-PSS with SHA-384, MGF1-SHA-384, 48-byte salt, and >= 2048-bit RSA modulus) with no `crit` header. Per Poppy 1.0 §5.2, Companies MUST accept delegations signed with either `ES256` or `PS384` (other conforming Personal Agents may use `PS384`, including the §10.7 RSA blind-signing path).
 - `exp - iat` MUST be positive and at most `86400` seconds (24 hours). Pomi rotates delegated keys every 6 hours with hour-floored `iat`.
-- Signature MUST verify against the public key matching `kid` in the operator's `jwks_uri`.
+- Signature MUST verify against the public key matching `kid` in the operator's `jwks_uri` (which may publish P-256 EC and/or >= 2048-bit RSA signing keys), strictly enforcing that the resolved key type matches `alg` (`EC` P-256 for `ES256`; `RSA` >= 2048-bit for `PS384`).
 
 ### Layer B: Per-Request Session JWT (`poppy-session`)
 
@@ -121,14 +121,15 @@ Claims:
 
 Validation requirements:
 
-1. `kid` MUST equal the RFC 7638 SHA-256 thumbprint of `poppy_dlg.cnf.jwk`.
-2. Signature MUST verify against `poppy_dlg.cnf.jwk`.
-3. `iss` MUST match `poppy_dlg.iss`.
-4. `aud` MUST equal the merchant's verified identifier.
-5. `htm` MUST equal the HTTP method (`GET` or `POST`).
-6. `htu` MUST equal `${origin}${pathname}` of the request URL (excluding query parameters).
-7. `iat` MUST be within the allowed replay window (recommended: max age 300 seconds, clock skew 60 seconds).
-8. `(iss, jti)` MUST be rejected if seen before within the replay window.
+1. `alg` MUST be `ES256` (per Poppy 1.0 §5.2, the per-request Session JWT stays `ES256`-only and MUST NOT accept `PS384`) with no `crit` header.
+2. `kid` MUST equal the RFC 7638 SHA-256 thumbprint of `poppy_dlg.cnf.jwk`.
+3. Signature MUST verify against `poppy_dlg.cnf.jwk`.
+4. `iss` MUST match `poppy_dlg.iss`.
+5. `aud` MUST equal the merchant's verified identifier.
+6. `htm` MUST equal the HTTP method (`GET` or `POST`).
+7. `htu` MUST equal `${origin}${pathname}` of the request URL (excluding query parameters).
+8. `iat` MUST be within the allowed replay window (recommended: max age 300 seconds, clock skew 60 seconds).
+9. `(iss, jti)` MUST be rejected if seen before within the replay window.
 
 ### Zero-PII Subject Isolation
 
