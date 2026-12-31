@@ -1,8 +1,10 @@
 /**
- * ES256 (P-256) JWK, RFC 7638 thumbprint, compact JWS/JWT, and bounded replay cache primitives.
+ * ES256 (P-256) and PS384 (RSA-PSS SHA-384) JWK, RFC 7638 thumbprint, compact JWS/JWT,
+ * and bounded replay cache primitives.
  * Zero external dependencies; written in flat, struct-oriented Go style.
  */
 import {
+  constants,
   createHash,
   createPrivateKey,
   createPublicKey,
@@ -15,11 +17,23 @@ import {
 } from "node:crypto";
 import type { JsonObject } from "./jcs.ts";
 
+export type SupportedJwsAlg = "ES256" | "PS384";
+
+export interface ParseCompactJwsOptions {
+  allowedAlgs?: readonly SupportedJwsAlg[];
+}
+
 export interface PublicEcJwk {
   kty: string;
   crv: string;
   x: string;
   y: string;
+}
+
+export interface PublicRsaJwk {
+  kty: string;
+  n: string;
+  e: string;
 }
 
 export interface PublishedEcJwk extends PublicEcJwk {
@@ -59,6 +73,12 @@ export interface DetachedJws {
 export interface ImportedPublicKey {
   kid: string;
   jwk: PublicEcJwk;
+  key: KeyObject;
+}
+
+export interface ImportedPublicRsaKey {
+  kid: string;
+  jwk: PublicRsaJwk;
   key: KeyObject;
 }
 
@@ -127,9 +147,54 @@ export function exportPublicJwk(key: KeyObject): PublicEcJwk {
   return { kty: "EC", crv: "P-256", x: exported.x, y: exported.y };
 }
 
+const DEFAULT_JWS_ALGS: readonly SupportedJwsAlg[] = ["ES256"];
+const SUPPORTED_JWS_ALGS: ReadonlySet<string> = new Set<SupportedJwsAlg>(["ES256", "PS384"]);
+const ES256_SIGNATURE_BYTES = 64;
+const MIN_RSA_MODULUS_BITS = 2048;
+const PS384_SALT_LENGTH = 48;
+
+function isValidEs256PublicKey(publicKey: KeyObject): boolean {
+  return (
+    publicKey.type === "public" &&
+    publicKey.asymmetricKeyType === "ec" &&
+    publicKey.asymmetricKeyDetails?.namedCurve === "prime256v1"
+  );
+}
+
+function isValidPs384PublicKey(publicKey: KeyObject): boolean {
+  if (publicKey.type !== "public") {
+    return false;
+  }
+  if (publicKey.asymmetricKeyType !== "rsa" && publicKey.asymmetricKeyType !== "rsa-pss") {
+    return false;
+  }
+  const details = publicKey.asymmetricKeyDetails;
+  const modulusLength = details?.modulusLength ?? 0;
+  const publicExponent = details?.publicExponent ?? 0n;
+  if (modulusLength < MIN_RSA_MODULUS_BITS || publicExponent < 3n || (publicExponent & 1n) === 0n) {
+    return false;
+  }
+  if (publicKey.asymmetricKeyType === "rsa-pss") {
+    if (
+      (details?.hashAlgorithm !== undefined && details.hashAlgorithm !== "sha384") ||
+      (details?.mgf1HashAlgorithm !== undefined && details.mgf1HashAlgorithm !== "sha384") ||
+      (details?.saltLength !== undefined && details.saltLength > PS384_SALT_LENGTH)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Computes the RFC 7638 SHA-256 JWK thumbprint for a P-256 public key. */
 export function jwkThumbprint(jwk: PublicEcJwk): string {
   const canonical = JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y });
+  return createHash("sha256").update(canonical, "utf8").digest("base64url");
+}
+
+/** Computes the RFC 7638 SHA-256 JWK thumbprint for an RSA public key. */
+export function rsaJwkThumbprint(jwk: PublicRsaJwk): string {
+  const canonical = JSON.stringify({ e: jwk.e, kty: jwk.kty, n: jwk.n });
   return createHash("sha256").update(canonical, "utf8").digest("base64url");
 }
 
@@ -188,10 +253,21 @@ export function importPublicEcJwk(raw: unknown): ImportedPublicKey | null {
   if (rec.kty !== "EC" || rec.crv !== "P-256") {
     return null;
   }
-  if (typeof rec.x !== "string" || typeof rec.y !== "string" || !rec.x || !rec.y) {
+  if (
+    typeof rec.x !== "string" ||
+    typeof rec.y !== "string" ||
+    !isBase64UrlSegment(rec.x) ||
+    !isBase64UrlSegment(rec.y)
+  ) {
     return null;
   }
   if (rec.use !== undefined && rec.use !== "sig") {
+    return null;
+  }
+  if (rec.alg !== undefined && rec.alg !== "ES256") {
+    return null;
+  }
+  if (rec.key_ops !== undefined && (!Array.isArray(rec.key_ops) || !rec.key_ops.includes("verify"))) {
     return null;
   }
   const jwk: PublicEcJwk = { kty: "EC", crv: "P-256", x: rec.x, y: rec.y };
@@ -204,6 +280,54 @@ export function importPublicEcJwk(raw: unknown): ImportedPublicKey | null {
   try {
     const cryptoJwk: CryptoJsonWebKey = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
     const key = createPublicKey({ key: cryptoJwk, format: "jwk" });
+    if (!isValidEs256PublicKey(key)) {
+      return null;
+    }
+    return { kid, jwk, key };
+  } catch {
+    return null;
+  }
+}
+
+/** Validates and imports a public RSA (>= 2048-bit) PS384 signing JWK from a JWKS. */
+export function importPublicRsaJwk(raw: unknown): ImportedPublicRsaKey | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as JsonObject;
+  if (rec.kty !== "RSA") {
+    return null;
+  }
+  if (
+    typeof rec.n !== "string" ||
+    typeof rec.e !== "string" ||
+    !isBase64UrlSegment(rec.n) ||
+    !isBase64UrlSegment(rec.e)
+  ) {
+    return null;
+  }
+  if (rec.use !== undefined && rec.use !== "sig") {
+    return null;
+  }
+  if (rec.alg !== undefined && rec.alg !== "PS384") {
+    return null;
+  }
+  if (rec.key_ops !== undefined && (!Array.isArray(rec.key_ops) || !rec.key_ops.includes("verify"))) {
+    return null;
+  }
+  const jwk: PublicRsaJwk = { kty: "RSA", n: rec.n, e: rec.e };
+  let kid = "";
+  if (typeof rec.kid === "string" && rec.kid.trim()) {
+    kid = rec.kid;
+  } else {
+    kid = rsaJwkThumbprint(jwk);
+  }
+  try {
+    const cryptoJwk: CryptoJsonWebKey = { kty: jwk.kty, n: jwk.n, e: jwk.e };
+    const key = createPublicKey({ key: cryptoJwk, format: "jwk" });
+    if (!isValidPs384PublicKey(key)) {
+      return null;
+    }
     return { kid, jwk, key };
   } catch {
     return null;
@@ -253,14 +377,46 @@ export function signDetachedJws(
   return { protected: protectedHeader, signature };
 }
 
-/** Verifies a parsed ES256 JWS against a public P-256 key. */
+/**
+ * Verifies a parsed compact JWS (`ES256` or `PS384`) against a matching public key.
+ * Strictly binds key type and parameters to `parsed.header.alg` to prevent algorithm confusion.
+ */
 export function verifyCompactJws(parsed: ParsedJws, publicKey: KeyObject): boolean {
-  return verify(
-    "sha256",
-    parsed.signingInput,
-    { key: publicKey, dsaEncoding: "ieee-p1363" },
-    parsed.signature,
-  );
+  try {
+    if (parsed.header.alg === "ES256") {
+      if (!isValidEs256PublicKey(publicKey) || parsed.signature.length !== ES256_SIGNATURE_BYTES) {
+        return false;
+      }
+      return verify(
+        "sha256",
+        parsed.signingInput,
+        { key: publicKey, dsaEncoding: "ieee-p1363" },
+        parsed.signature,
+      );
+    }
+    if (parsed.header.alg === "PS384") {
+      if (!isValidPs384PublicKey(publicKey)) {
+        return false;
+      }
+      const modulusLength = publicKey.asymmetricKeyDetails?.modulusLength ?? 0;
+      if (parsed.signature.length !== Math.ceil(modulusLength / 8)) {
+        return false;
+      }
+      return verify(
+        "sha384",
+        parsed.signingInput,
+        {
+          key: publicKey,
+          padding: constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: PS384_SALT_LENGTH,
+        },
+        parsed.signature,
+      );
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 class CompactJws implements ParsedJws {
@@ -289,8 +445,17 @@ class CompactJws implements ParsedJws {
   }
 }
 
-/** Parses a compact 3-segment ES256 JWS and exposes cryptographic verification against a public key. */
-export function parseCompactJws(compact: string): ParsedJws | null {
+/**
+ * Parses a compact 3-segment JWS restricted to the caller's allowed algorithms
+ * (subset of `"ES256" | "PS384"`, rejecting any `crit` header).
+ */
+export function parseCompactJwsWithAlgs(
+  compact: string,
+  allowedAlgs: readonly SupportedJwsAlg[],
+): ParsedJws | null {
+  if (typeof compact !== "string") {
+    return null;
+  }
   const parts = compact.split(".");
   if (parts.length !== 3) {
     return null;
@@ -304,7 +469,9 @@ export function parseCompactJws(compact: string): ParsedJws | null {
   const decodedHeader = decodeBase64UrlObject(rawHeader);
   if (
     !decodedHeader ||
-    decodedHeader.alg !== "ES256" ||
+    typeof decodedHeader.alg !== "string" ||
+    !SUPPORTED_JWS_ALGS.has(decodedHeader.alg) ||
+    !allowedAlgs.includes(decodedHeader.alg as SupportedJwsAlg) ||
     typeof decodedHeader.kid !== "string" ||
     !decodedHeader.kid ||
     "crit" in decodedHeader
@@ -313,13 +480,22 @@ export function parseCompactJws(compact: string): ParsedJws | null {
   }
   const header: JwsHeader = {
     ...decodedHeader,
-    alg: "ES256",
+    alg: decodedHeader.alg,
     kid: decodedHeader.kid,
   };
   const payload = decodeBase64UrlObject(rawPayload);
   const signature = Buffer.from(rawSig, "base64url");
   const signingInput = Buffer.from(`${rawHeader}.${rawPayload}`, "utf8");
   return new CompactJws(header, payload, rawPayload, signingInput, signature);
+}
+
+/**
+ * Parses a compact 3-segment JWS and exposes cryptographic verification against a public key.
+ * Defaults strictly to `["ES256"]` unless `options.allowedAlgs` explicitly widens the allowlist.
+ */
+export function parseCompactJws(compact: string, options?: ParseCompactJwsOptions): ParsedJws | null {
+  const allowedAlgs = options?.allowedAlgs ?? DEFAULT_JWS_ALGS;
+  return parseCompactJwsWithAlgs(compact, allowedAlgs);
 }
 
 export interface ReplayStore {
