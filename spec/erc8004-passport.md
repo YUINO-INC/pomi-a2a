@@ -170,7 +170,7 @@ Reference implementation: [`src/erc8004-rpc.ts`](../src/erc8004-rpc.ts) and [`sr
 | :--- | :--- | :--- |
 | `valid` | none | No |
 | `invalid_request` | `request` | No |
-| `disallowed_registry`, `wrong_chain`, `ssrf_blocked` | `policy` | No |
+| `disallowed_registry`, `wrong_chain`, `ssrf_blocked`, `agent_wallet_unsupported` | `policy` | No |
 | `rpc_error` | `rpc` | No |
 | `token_not_found`, `inactive_document`, `empty_registrations`, `identity_mismatch` | `identity` | No |
 | `document_fetch_error` | `document` | No |
@@ -179,6 +179,8 @@ Reference implementation: [`src/erc8004-rpc.ts`](../src/erc8004-rpc.ts) and [`sr
 `verifyPomiIssuedPassportOnChain` applies the Section 4 rule to a token in the official Base Mainnet registry. It makes the same pinned reads and passes them to `verifyPomiIssuedPassport`. A failed check returns status `identity_mismatch`, with `code` naming the check (for example `owner_mismatch` or `agent_wallet_mismatch`). The issuer document is shared by every token, so this function does not fetch it.
 
 Only `valid` returns `ok: true`. An `rpc_error` means the chain gave no usable answer. It says nothing about whether the identity is genuine, so callers should retry later and must not accept it.
+
+For both entry points, transport failures take precedence over reverts and return `rpc_error`. A revert on any of the three canonical reads or a zero owner returns `token_not_found`. If all three succeed and the owner is nonzero, a revert on the opt-in `getAgentWallet` read returns `agent_wallet_unsupported`: the registry may not implement the getter. The result retains `owner`, `tokenUri`, `agentWalletMetadataHex`, and the decoded `agentWallet`, but verification fails closed. If the cross-check is not enabled, the getter is not called.
 
 Change detection compares against a `previousSnapshot` stored when the owner last approved the agent. `document_changed` applies only when that snapshot includes `documentHash`. After a new approval, store a new snapshot.
 

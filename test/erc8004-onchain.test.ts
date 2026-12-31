@@ -483,6 +483,60 @@ test("verifyPomiIssuedPassportOnChain separates outages, missing tokens, and app
   assertRejected(await verifyPassport({ tokenUri: DOC_URL }, { snapshot }), "uri_changed", "change", true);
 });
 
+for (const [entryPoint, tokenUri, wallet] of [
+  ["resolveErc8004Registration", DOC_URL, WALLET],
+  ["verifyPomiIssuedPassportOnChain", ISSUER_URI, OWNER],
+] as const) {
+  test(`${entryPoint} distinguishes optional getAgentWallet reverts from missing tokens and outages`, async () => {
+    const read = (chain: MockChain, crossCheck = true, calls: RpcCall[] = []) =>
+      entryPoint === "resolveErc8004Registration"
+        ? resolve({ chain, crossCheck, calls })
+        : verifyPassport(chain, { crossCheck, calls });
+    const revert = { error: { code: 3, message: "execution reverted" } };
+    const getter = ERC8004_SELECTORS.getAgentWallet;
+    const getterReverts: MockChain = { intercept: (_c, s) => (s === getter ? revert : undefined) };
+
+    const unsupported = await read(getterReverts);
+    assertRejected(unsupported, "agent_wallet_unsupported", "policy");
+    assert.match(unsupported.detail ?? "", /reverted on getAgentWallet.*may be unimplemented/);
+    assert.equal(unsupported.owner, OWNER);
+    assert.equal(unsupported.tokenUri, tokenUri);
+    assert.equal(unsupported.agentWalletMetadataHex, wallet);
+    assert.equal(unsupported.agentWallet, wallet);
+    assert.equal(unsupported.documentHash, null);
+
+    for (const selectors of [
+      [ERC8004_SELECTORS.ownerOf],
+      [ERC8004_SELECTORS.tokenURI],
+      [ERC8004_SELECTORS.getMetadata, getter],
+    ]) {
+      const missing = await read({ intercept: (_c, s) => (selectors.some((selector) => selector === s) ? revert : undefined) });
+      assertRejected(missing, "token_not_found", "identity");
+      assert.equal(missing.detail, "Registry reverted for this agentId");
+    }
+    const zeroOwner = await read({ ...getterReverts, owner: `0x${"0".repeat(40)}` });
+    assertRejected(zeroOwner, "token_not_found", "identity");
+    assert.equal(zeroOwner.detail, "Token has no owner");
+
+    for (const ownerReverts of [false, true]) {
+      const outage = await read({
+        intercept: (_c, s) => {
+          if (s === getter) return new Response("", { status: 503 });
+          return ownerReverts && s === ERC8004_SELECTORS.ownerOf ? revert : undefined;
+        },
+      });
+      assertRejected(outage, "rpc_error", "rpc");
+    }
+
+    const calls: RpcCall[] = [];
+    const withoutCrossCheck = await read(getterReverts, false, calls);
+    assert.equal(withoutCrossCheck.status, "valid", withoutCrossCheck.detail ?? "");
+    assert.equal(withoutCrossCheck.ok, true);
+    assert.equal(calls.filter((c) => c.method === "eth_call").length, 3);
+    assert.ok(!calls.some((c) => (c.params[0] as { data?: string } | undefined)?.data?.startsWith(getter)));
+  });
+}
+
 test("RPC deadline holds for a fetch that never settles, and injected clients fail closed", async () => {
   const client = createErc8004RpcClient({
     url: "https://rpc.example",
