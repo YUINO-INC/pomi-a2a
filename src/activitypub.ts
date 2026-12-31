@@ -582,7 +582,8 @@ export function computeHttpDigest(rawBody: string | Buffer): string {
 
 /**
  * Verifies an HTTP `Digest` header against `rawBody` using constant-time `timingSafeEqual`.
- * Accepts comma-separated digest directives and requires a valid `SHA-256=<base64>` match.
+ * Accepts comma-separated digest directives and fails closed unless exactly one valid
+ * `SHA-256=<base64>` directive is present and matches `rawBody`.
  */
 export function verifyHttpDigest(digestHeader: string | undefined, rawBody: string | Buffer): boolean {
   if (typeof digestHeader !== "string" || !digestHeader.trim()) {
@@ -591,16 +592,25 @@ export function verifyHttpDigest(digestHeader: string | undefined, rawBody: stri
   const bytes = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(rawBody, "utf8");
   const expectedRaw = createHash("sha256").update(bytes).digest();
   const directives = digestHeader.split(",");
+  let sha256Count = 0;
+  let matched = false;
   for (const part of directives) {
     const trimmed = part.trim();
+    if (!trimmed) {
+      continue;
+    }
     const eqIndex = trimmed.indexOf("=");
     if (eqIndex <= 0) {
-      continue;
+      return false;
     }
     const alg = trimmed.slice(0, eqIndex).trim().toLowerCase();
     const b64 = trimmed.slice(eqIndex + 1).trim();
-    if (alg !== "sha-256" || !b64) {
+    if (alg !== "sha-256") {
       continue;
+    }
+    sha256Count += 1;
+    if (sha256Count > 1 || !b64) {
+      return false;
     }
     if (b64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
       return false;
@@ -609,9 +619,9 @@ export function verifyHttpDigest(digestHeader: string | undefined, rawBody: stri
     if (providedRaw.length !== expectedRaw.length || providedRaw.toString("base64") !== b64) {
       return false;
     }
-    return timingSafeEqual(providedRaw, expectedRaw);
+    matched = timingSafeEqual(providedRaw, expectedRaw);
   }
-  return false;
+  return sha256Count === 1 && matched;
 }
 
 function isBase64Std(value: string): boolean {

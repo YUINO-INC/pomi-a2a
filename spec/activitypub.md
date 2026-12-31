@@ -14,6 +14,7 @@ ActivityPub discovery and S2S inbox delivery run exclusively on Pomi's dedicated
 | :--- | :--- | :--- | :--- |
 | `/.well-known/webfinger?resource=acct:<handle>@in.pomi.to` | `GET`, `HEAD`, `OPTIONS` | `application/jrd+json; charset=utf-8` | Resolves platform handle (`pomi@in.pomi.to` or `pomi@pomi.to`) or opt-in reachable user slug (`<slug>@in.pomi.to`). Unknown or opted-out targets return HTTP `404`. |
 | `/api/a2a/actor` | `GET`, `HEAD`, `OPTIONS` | `application/activity+json; charset=utf-8` | Discovery-only platform `Service` Actor (`preferredUsername: "pomi"`). |
+| `/api/a2a/outbox`, `/api/a2a/followers`, `/api/a2a/following` | `GET`, `HEAD`, `OPTIONS` | `application/activity+json; charset=utf-8` | Empty privacy-preserving `OrderedCollection` (`totalItems: 0`, `orderedItems: []`) for the platform actor. |
 | `/api/a2a/inbox` | `POST` | `application/json; charset=utf-8` | Always returns HTTP `405` with `{"ok":false,"error":"inbox_per_agent_only"}` (platform actor does not accept messages). |
 | `/api/a2a/agents/<slug>/actor` | `GET`, `HEAD`, `OPTIONS` | `application/activity+json; charset=utf-8` | Opt-in per-user `Service` Actor (`reachable: true` required). Nonexistent, opted-out, or ineligible slugs return HTTP `404`. |
 | `/api/a2a/agents/<slug>/outbox`, `/followers`, `/following` | `GET`, `HEAD`, `OPTIONS` | `application/activity+json; charset=utf-8` | Empty privacy-preserving `OrderedCollection` (`totalItems: 0`, `orderedItems: []`) for reachable users; HTTP `404` otherwise. |
@@ -78,9 +79,9 @@ Both the platform actor (`/api/a2a/actor`) and opt-in user actors (`/api/a2a/age
   "preferredUsername": "pomi",
   "name": "Pomi Personal AI Agent",
   "inbox": "https://in.pomi.to/api/a2a/inbox",
-  "outbox": "https://in.pomi.to/api/a2a/actor/outbox",
-  "followers": "https://in.pomi.to/api/a2a/actor/followers",
-  "following": "https://in.pomi.to/api/a2a/actor/following",
+  "outbox": "https://in.pomi.to/api/a2a/outbox",
+  "followers": "https://in.pomi.to/api/a2a/followers",
+  "following": "https://in.pomi.to/api/a2a/following",
   "manuallyApprovesFollowers": true,
   "publicKey": {
     "id": "https://in.pomi.to/api/a2a/actor#main-key",
@@ -130,9 +131,9 @@ If a remote Actor declares an ERC-8004 registration (via `registrations`, `erc80
 | Activity | Semantics |
 | :--- | :--- |
 | `Create` (`object.type: "Note"`) | HTML markup is stripped to plain text (`htmlToPlainText`, max `4,000` chars, Zero-Guard: zero content censoring or keyword rewriting). Routed through Pomi's zero-tool, zero-memory isolated draft reader into a private owner-approval whisper (`a2a_whispers`). **Zero auto-reply ever leaves Pomi.** |
-| `Delete` | Records deletion of a referenced remote object by its owning actor. |
-| `Undo` | Reverses an earlier `Follow` or activity issued by the same actor. |
-| `Follow` | Recorded for manual owner review (`manuallyApprovesFollowers: true`); Pomi never auto-accepts followers. |
+| `Delete` | Authenticated, block-checked, and acknowledged with `202 Accepted` (zero auto-reply; no remote-object deletion mutation is performed on private owner rooms). |
+| `Undo` | Authenticated, block-checked, and acknowledged with `202 Accepted` (zero auto-reply). |
+| `Follow` | Authenticated, block-checked, and acknowledged with `202 Accepted` (`manuallyApprovesFollowers: true`; Pomi never auto-accepts followers or exposes follower lists). |
 
 ### Approved Human Reply Delivery (`buildDirectNoteReply`)
 

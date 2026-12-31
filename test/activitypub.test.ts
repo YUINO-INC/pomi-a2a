@@ -90,9 +90,9 @@ test("ActivityPub Service Actor, empty OrderedCollection, and ERC-8004 extractio
     preferredUsername: "pomi",
     name: "Pomi Personal AI Agent",
     inbox: "https://in.pomi.to/api/a2a/inbox",
-    outbox: "https://in.pomi.to/api/a2a/actor/outbox",
-    followers: "https://in.pomi.to/api/a2a/actor/followers",
-    following: "https://in.pomi.to/api/a2a/actor/following",
+    outbox: "https://in.pomi.to/api/a2a/outbox",
+    followers: "https://in.pomi.to/api/a2a/followers",
+    following: "https://in.pomi.to/api/a2a/following",
     publicKeyPem: pem,
     attachments: [
       {
@@ -196,9 +196,13 @@ test("HTTP Signature verifier fails closed on tampered Digest, stale Date, missi
     date: new Date(FIXED_NOW_MS),
   });
 
-  // 1. Tampered Digest (body modified after signing)
+  // 1. Tampered Digest (body modified after signing) and duplicate SHA-256 directives
   assert.equal(verifyHttpDigest(baseHeaders.digest, body), true);
   assert.equal(verifyHttpDigest(baseHeaders.digest, `${body} `), false);
+  const tamperedDigest = computeHttpDigest(`${body} tampered`);
+  assert.equal(verifyHttpDigest(`${baseHeaders.digest}, ${tamperedDigest}`, body), false);
+  assert.equal(verifyHttpDigest(`${baseHeaders.digest}, ${baseHeaders.digest}`, body), false);
+  assert.equal(verifyHttpDigest(`SHA-512=AAAA, ${baseHeaders.digest}`, body), true);
   const badDigest = await verifyActivityPubRequest({
     method: "POST",
     url: INBOX_URL,
@@ -209,6 +213,17 @@ test("HTTP Signature verifier fails closed on tampered Digest, stale Date, missi
   });
   assert.equal(badDigest.ok, false);
   assert.equal(badDigest.code, "digest_mismatch");
+
+  const dupDigestReq = await verifyActivityPubRequest({
+    method: "POST",
+    url: INBOX_URL,
+    headers: { ...baseHeaders, digest: `${baseHeaders.digest}, ${tamperedDigest}` },
+    rawBody: body,
+    nowMs: FIXED_NOW_MS,
+    resolveKey: () => ({ ok: true, actorId: REMOTE_ACTOR_ID, owner: REMOTE_ACTOR_ID, publicKey: rsa2048.publicKey }),
+  });
+  assert.equal(dupDigestReq.ok, false);
+  assert.equal(dupDigestReq.code, "digest_mismatch");
 
   // 2. Stale Date (> 300s skew)
   const stale = await verifyActivityPubRequest({
