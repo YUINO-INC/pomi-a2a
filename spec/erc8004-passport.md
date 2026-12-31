@@ -152,3 +152,36 @@ Every Pomi-issued on-chain token on Base Mainnet (`eip155:8453`) points to one s
 | **3. Un-Transferred `agentWallet` Metadata** | `getMetadata(uint256,string)` (`0xcb4799f2`) with key `"agentWallet"` | `getMetadata(tokenId, "agentWallet")` returns ABI `bytes` (20 raw binary bytes) and MUST decode to the exact same Pomi issuer wallet address (`0xb17f5fd63e4fa07d996133832f3c08e9371579e9`). Because ERC-8004 clears `agentWallet` upon transfer (`transferFrom`), third-party gifted tokens fail closed (`agent_wallet_mismatch`). |
 
 > **Base Mainnet Convenience Getter Note**: Pomi's canonical 3-way check calls `getMetadata(uint256,string)` (`0xcb4799f2`) with key `"agentWallet"`. Base Mainnet's deployed ERC-8004 contract (`0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`) also exposes `getAgentWallet(uint256)` (`0x00339509`), which returns the ABI `address` directly and matches the exact same issuer wallet (`0xb17f5fd63e4fa07d996133832f3c08e9371579e9` for token `1243757`).
+
+---
+
+## 5. Reference On-Chain Resolver
+
+Reference implementation: [`src/erc8004-rpc.ts`](../src/erc8004-rpc.ts) and [`src/erc8004-resolver.ts`](../src/erc8004-resolver.ts).
+
+`resolveErc8004Registration` performs the on-chain half of Section 3 with read-only calls. It never signs or submits a transaction.
+
+1. The CAIP-10 registry must be in the caller's allowlist, and `eth_chainId` must match it.
+2. One `eth_blockNumber` result pins `ownerOf`, `tokenURI`, and `getMetadata(uint256, "agentWallet")` to the same block. The `getMetadata` call is the canonical third read. With `crossCheckAgentWallet: true`, `getAgentWallet(uint256)` is also read at that block and must agree.
+3. The registration document is read from an `https:` or `data:` URI with limits on time, size, and redirects. Every hostname, resolved address, and redirect target must be public, and only port 443 is allowed. The default transport connects only to the addresses it validated, which prevents DNS rebinding.
+4. The document must pass the bidirectional check. An empty or missing `registrations` array is rejected here, which is stricter than invariant 5 in Section 3.
+
+| Status | Category | Re-approval |
+| :--- | :--- | :--- |
+| `valid` | none | No |
+| `invalid_request` | `request` | No |
+| `disallowed_registry`, `wrong_chain`, `ssrf_blocked` | `policy` | No |
+| `rpc_error` | `rpc` | No |
+| `token_not_found`, `inactive_document`, `empty_registrations`, `identity_mismatch` | `identity` | No |
+| `document_fetch_error` | `document` | No |
+| `owner_changed`, `uri_changed`, `document_changed` | `change` | Yes |
+
+`verifyPomiIssuedPassportOnChain` applies the Section 4 rule to a token in the official Base Mainnet registry. It makes the same pinned reads and passes them to `verifyPomiIssuedPassport`. A failed check returns status `identity_mismatch`, with `code` naming the check (for example `owner_mismatch` or `agent_wallet_mismatch`). The issuer document is shared by every token, so this function does not fetch it.
+
+Only `valid` returns `ok: true`. An `rpc_error` means the chain gave no usable answer. It says nothing about whether the identity is genuine, so callers should retry later and must not accept it.
+
+Change detection compares against a `previousSnapshot` stored when the owner last approved the agent. `document_changed` applies only when that snapshot includes `documentHash`. After a new approval, store a new snapshot.
+
+A custom `Erc8004RpcClient` (for example, one backed by viem or ethers) must throw `Erc8004RpcError("contract_revert", ...)` for contract reverts. Any other error is reported as `rpc_error`.
+
+Run the offline demo with `npm run example:onchain`.

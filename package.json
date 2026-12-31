@@ -25,7 +25,8 @@
   "scripts": {
     "test": "node --test test/*.test.ts",
     "example:poppy": "node examples/poppy-merchant/server.ts",
-    "example:inbound": "node examples/inbound-client/demo.ts"
+    "example:inbound": "node examples/inbound-client/demo.ts",
+    "example:onchain": "node examples/onchain-verify/demo.ts"
   },
   "keywords": [
     "a2a",

@@ -225,9 +225,12 @@ pomi-a2a/
 │   ├── poppy.ts              Poppy 1.0 discovery, verifier, JWKS resolver, test operator
 │   ├── inbound.ts            A2A 8.4 card signing, per-request JWT, v1.0 / v0.3 client
 │   ├── erc8004.ts            Base (8453) CAIP-10 parser, bidirectional & 3-way passport verifier
+│   ├── erc8004-rpc.ts        Read-only JSON-RPC client and ABI codec for the ERC-8004 registry
+│   ├── erc8004-resolver.ts   Pinned-block on-chain resolver, SSRF-safe document fetch, change detection
 │   └── index.ts              Public barrel exports (flat Go-style interfaces)
 ├── examples/
 │   ├── poppy-merchant/       Runnable zero-dependency Poppy 1.0 merchant HTTP server
+│   ├── onchain-verify/       Offline ERC-8004 on-chain verification demo
 │   └── inbound-client/       Runnable Inbound A2A v1.0 + ERC-8004 handshake demo
 ├── test/                     Node native test suite covering crypto, replay, and loopback E2E
 └── llms.txt                  Machine-readable index for coding agents
