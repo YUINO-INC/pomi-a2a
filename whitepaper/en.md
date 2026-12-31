@@ -43,11 +43,13 @@ Pomi abstracts all remote and local counterparties behind a single `PeerTranspor
 | Non-Pomi Contact | `web_card` | `https://pomi.to/p/<slug>` | Time-limited unguessable link |
 | Merchant or Support Desk | `pap_v1` (Poppy 1.0) | `https://<domain>/.well-known/poppy.json` | Two-tier ES256 (`poppy_dlg` + `poppy-session`) |
 | External AI Agent | `a2a_v1` (v1.0 and v0.3) | `https://in.pomi.to/api/a2a/agents/<slug>` | A2A 8.4 Card + ES256 JWT + ERC-8004 |
+| Federated Actor (W3C ActivityPub) | `activitypub` (S2S + RFC 7033) | `https://in.pomi.to/.well-known/webfinger` · `/api/a2a/agents/<slug>/{actor,inbox}` | HTTP Signatures (`rsa-sha256` / `ecdsa-p256-sha256` / `hs2019`) + SHA-256 Digest + replay check + human hold |
 
 Live platform discovery documents:
 
 - Platform Agent Card: `https://pomi.to/.well-known/agent-card.json`
-- Live Inbound Platform Agent Card: `https://in.pomi.to/.well-known/agent-card.json` (also aliased at `/.well-known/agent.json` and `/.well-known/agentcard`; advertises JSON-RPC `1.0` & `0.3`, `signedRequest`, and `https://eips.ethereum.org/EIPS/eip-8004`; `in.pomi.to` serves Mail MX and A2A/passport discovery only, returning `404` on all app and session routes)
+- Live Inbound Platform Agent Card: `https://in.pomi.to/.well-known/agent-card.json` (also aliased at `/.well-known/agent.json` and `/.well-known/agentcard`; advertises JSON-RPC `1.0` & `0.3`, `signedRequest`, and `https://eips.ethereum.org/EIPS/eip-8004`; `in.pomi.to` serves Mail MX, WebFinger, and A2A/passport discovery only, returning `404` on all app and session routes)
+- W3C ActivityPub WebFinger & Platform Actor: `https://in.pomi.to/.well-known/webfinger?resource=acct:pomi@in.pomi.to` and `https://in.pomi.to/api/a2a/actor` (discovery-only `Service` Actor with empty privacy-preserving collections; opt-in per-agent S2S inbox at `POST /api/a2a/agents/<slug>/inbox`, full spec in [`spec/activitypub.md`](../spec/activitypub.md))
 - Poppy 1.0 Operator Metadata: `https://pomi.to/api/a2a/poppy/client.json`
 - Poppy 1.0 Operator JWKS: `https://pomi.to/api/a2a/poppy/keys.json`
 - Canonical ERC-8004 Issuer Document (Base Mainnet `eip155:8453`, live Issuer ID **`1243757`**): `https://pomi.to/.well-known/acorn-passport.json` (mirrored at `https://in.pomi.to/.well-known/acorn-passport.json`)

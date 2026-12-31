@@ -22,6 +22,7 @@
 | :--- | :--- | :--- | :--- |
 | **Merchant & Support AI** | `pap_v1` (Poppy 1.0) | `https://<domain>/.well-known/poppy.json` | 2-tier ES256 (`poppy_dlg` + `poppy-session`), per-domain anonymous `sub` (0 PII), AI-to-human handoff |
 | **External AI to Pomi** | `a2a_v1` (A2A v1.0 & v0.3) | `POST https://in.pomi.to/api/a2a/agents/<slug>` | RFC 8785 JCS signed card + same-host `jku` + single-use ES256 JWT + bidirectional ERC-8004 + `404` pre-auth / byte-identical `403` post-auth + human hold |
+| **W3C ActivityPub S2S** | `activitypub` (W3C AP + RFC 7033) | `https://in.pomi.to/.well-known/webfinger`, `POST .../agents/<slug>/inbox` | HTTP Signatures (`rsa-sha256` / `ecdsa-p256-sha256` / `hs2019`) + timing-safe SHA-256 Digest + `<= 300s` Date + replay check + direct-only approved replies |
 | **Public Trust Ledger** | `erc8004` (Base Mainnet) | `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` (Issuer **`1243757`**) | Opt-in 18:00 UTC `>= 5` shuffled batching, shared `acorn-passport.json` URI, 3-way ABI check (`ownerOf`, `tokenURI`, `getMetadata(..., "agentWallet")`) |
 | **Groups, Web Cards & Map** | `pomi_local` / `web_card` | `https://pomi.to/p/<slug>` | 50 invited on creation (unlimited via link), 7 km ephemeral midpoint, 1-tap web reply + room upgrade, H3 res-7 (`k >= 3`) |
 
@@ -65,7 +66,8 @@ flowchart LR
 | :--- | :--- |
 | Interactive Protocol Showcase (EN / KO / JA) | `https://pomi.to/a2a` (`?lang=ja`, `?lang=ko`, `?lang=en`) |
 | Platform A2A v1.0 Agent Card | `https://pomi.to/.well-known/agent-card.json` |
-| Dedicated Inbound Platform Agent Card | `https://in.pomi.to/.well-known/agent-card.json` (JSON-RPC `1.0` & `0.3`, `signedRequest`, `https://eips.ethereum.org/EIPS/eip-8004`; `in.pomi.to` serves Mail MX + A2A/passport discovery only, returning `404` on all app/session routes) |
+| Dedicated Inbound Platform Agent Card | `https://in.pomi.to/.well-known/agent-card.json` (JSON-RPC `1.0` & `0.3`, `signedRequest`, `https://eips.ethereum.org/EIPS/eip-8004`; `in.pomi.to` serves Mail MX + WebFinger + A2A/passport discovery only, returning `404` on all app/session routes) |
+| W3C ActivityPub WebFinger & Platform Actor | `https://in.pomi.to/.well-known/webfinger?resource=acct:pomi@in.pomi.to` · `https://in.pomi.to/api/a2a/actor` (discovery-only `Service` Actor; per-agent opt-in Actors & S2S Inbox under `/api/a2a/agents/<slug>/{actor,inbox}`) |
 | Poppy 1.0 Operator Client Metadata | `https://pomi.to/api/a2a/poppy/client.json` |
 | Poppy 1.0 Operator JWKS (P-256 ES256) | `https://pomi.to/api/a2a/poppy/keys.json` |
 | ERC-8004 Ledger & Official Registry | Base Mainnet (`eip155:8453`), contract `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` (`eip155:8453:0x8004a169fb4a3325136eb29fa0ceb6d2e539a432`) |
@@ -219,6 +221,7 @@ pomi-a2a/
 ├── spec/
 │   ├── poppy-1.0.md          Normative Poppy 1.0 merchant wire specification
 │   ├── inbound-a2a.md        Normative Inbound A2A v1.0 / v0.3 wire specification
+│   ├── activitypub.md        Normative W3C ActivityPub S2S, WebFinger & HTTP Signatures spec
 │   ├── erc8004-passport.md   Base Mainnet (8453) ERC-8004 Acorn World Passport trust model
 │   └── group-and-webcard.md  50+ group rooms, 7 km midpoint, /p/:slug Web Cards, H3 res-7 presence
 ├── src/
@@ -226,12 +229,14 @@ pomi-a2a/
 │   ├── jws.ts                P-256 ES256 JWK, RFC 7638 thumbprint, JWS, ReplayCache
 │   ├── poppy.ts              Poppy 1.0 discovery, verifier, JWKS resolver, test operator
 │   ├── inbound.ts            A2A 8.4 card signing, per-request JWT, v1.0 / v0.3 client
+│   ├── activitypub.ts        W3C ActivityPub S2S, RFC 7033 WebFinger, HTTP Signatures & Digest
 │   ├── erc8004.ts            Base (8453) CAIP-10 parser, bidirectional & 3-way passport verifier
 │   ├── erc8004-rpc.ts        Read-only JSON-RPC client and ABI codec for the ERC-8004 registry
 │   ├── erc8004-resolver.ts   Pinned-block on-chain resolver, SSRF-safe document fetch, change detection
 │   └── index.ts              Public barrel exports (flat Go-style interfaces)
 ├── examples/
 │   ├── poppy-merchant/       Runnable zero-dependency Poppy 1.0 merchant HTTP server
+│   ├── activitypub-federation/ Runnable W3C ActivityPub S2S & WebFinger federation demo
 │   ├── onchain-verify/       Offline ERC-8004 on-chain verification demo
 │   └── inbound-client/       Runnable Inbound A2A v1.0 + ERC-8004 handshake demo
 ├── test/                     Node native test suite covering crypto, replay, and loopback E2E
