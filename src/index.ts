@@ -61,6 +61,7 @@ export {
   type HeaderMap,
   type HttpFetch,
   type JtiConsumer,
+  type ReplayProfile,
   type OperatorJwksResolverOptions,
   type OperatorKeyResolver,
   type PoppyAgentBlock,

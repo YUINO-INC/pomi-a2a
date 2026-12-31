@@ -148,6 +148,12 @@ export interface JtiConsumer {
   (key: string, expiresAtMs: number): Promise<boolean> | boolean;
 }
 
+/**
+ * `"default"` keeps `consumeJti` optional. `"strict"` rejects a request when no `consumeJti`
+ * is configured, so production deployments cannot silently skip replay consumption.
+ */
+export type ReplayProfile = "default" | "strict";
+
 export interface VerifyPoppyRequestInput {
   headers: HeaderMap;
   method: string;
@@ -155,6 +161,7 @@ export interface VerifyPoppyRequestInput {
   expectedAudience: string;
   resolveOperatorKey: OperatorKeyResolver;
   consumeJti?: JtiConsumer;
+  replayProfile?: ReplayProfile;
   allowedIssuers?: readonly string[];
   nowMs?: number;
   clockSkewSeconds?: number;
@@ -403,6 +410,17 @@ export async function verifyPoppyRequest(input: VerifyPoppyRequestInput): Promis
   }
   if (iat > nowSec + skew || nowSec - iat > maxAge + skew) {
     return failVerification("expired", "Session JWT iat outside allowed replay window");
+  }
+
+  const replayProfile = input.replayProfile ?? "default";
+  if (replayProfile !== "default" && replayProfile !== "strict") {
+    return failVerification("replay_profile_invalid", "Unknown replayProfile");
+  }
+  if (replayProfile === "strict" && typeof input.consumeJti !== "function") {
+    return failVerification(
+      "replay_check_required",
+      "Strict replay profile requires a consumeJti callback",
+    );
   }
 
   if (input.consumeJti) {
