@@ -8,9 +8,13 @@
  */
 import { createHash } from "node:crypto";
 import {
+  BASE_MAINNET_CHAIN_ID,
+  BASE_MAINNET_ERC8004_REGISTRY,
+  OFFICIAL_ERC8004_REGISTRY_ADDRESS,
   normalizeHttpsUrl,
   parseAgentRegistry,
   verifyBidirectionalRegistration,
+  verifyPomiIssuedPassport,
 } from "./erc8004.ts";
 import {
   ERC8004_SELECTORS,
@@ -363,6 +367,22 @@ export interface ResolveErc8004Input {
   previousSnapshot?: Erc8004Snapshot;
 }
 
+export interface PomiPassportOnChainInput {
+  agentId: number | string;
+  /** Pomi's issuer wallet: the owner of issuer token #1243757. */
+  issuerOwner: string;
+  expectedIssuerUri: string;
+  /** `documentHash` is ignored here because the shared issuer document is never fetched. */
+  previousSnapshot?: Erc8004Snapshot;
+}
+
+export interface PomiPassportOnChainConfig {
+  /** Must serve Base Mainnet. */
+  rpc: Erc8004RpcClient;
+  /** Same meaning as in `Erc8004ResolverConfig`. */
+  crossCheckAgentWallet?: boolean;
+}
+
 export type Erc8004ResolutionStatus =
   | "valid"
   | "invalid_request"
@@ -657,3 +677,44 @@ export async function resolveErc8004Registration(
   return finish(result, "valid", "", null);
 }
 
+/**
+ * Runs `verifyPomiIssuedPassport` on values read from the official Base Mainnet registry at one pinned block.
+ * The shared issuer document is not a per-token registration, so it is neither fetched nor checked for a card link.
+ */
+export async function verifyPomiIssuedPassportOnChain(
+  input: PomiPassportOnChainInput,
+  config: PomiPassportOnChainConfig,
+): Promise<Erc8004Resolution> {
+  const result = newResolution();
+  const agentId = normalizeAgentId(input.agentId);
+  if (agentId === null) {
+    return reject(result, "invalid_request", "agentId is malformed");
+  }
+  result.agentId = agentId;
+  result.chainId = BASE_MAINNET_CHAIN_ID;
+  result.registry = BASE_MAINNET_ERC8004_REGISTRY;
+
+  const rejected = await readPinnedToken(
+    result,
+    config.rpc,
+    BASE_MAINNET_CHAIN_ID,
+    OFFICIAL_ERC8004_REGISTRY_ADDRESS,
+    agentId,
+    input.previousSnapshot,
+    config.crossCheckAgentWallet === true,
+  );
+  if (rejected) {
+    return rejected;
+  }
+  const verified = verifyPomiIssuedPassport({
+    issuerOwner: input.issuerOwner,
+    expectedIssuerUri: input.expectedIssuerUri,
+    tokenOwner: result.owner ?? "",
+    tokenUri: result.tokenUri ?? "",
+    agentWalletMetadataHex: result.agentWalletMetadataHex ?? "",
+  });
+  if (!verified.ok) {
+    return finish(result, "identity_mismatch", verified.code, "Token failed the 3-way Pomi issuer check");
+  }
+  return finish(result, "valid", "", null);
+}
