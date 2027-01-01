@@ -22,7 +22,8 @@
     "./erc8004-rpc": "./src/erc8004-rpc.ts",
     "./erc8004-resolver": "./src/erc8004-resolver.ts",
     "./activitypub": "./src/activitypub.ts",
-    "./replay-sqlite": "./src/replay-sqlite.ts"
+    "./replay-sqlite": "./src/replay-sqlite.ts",
+    "./rooms": "./src/rooms.ts"
   },
   "scripts": {
     "test": "node --test test/*.test.ts",
@@ -30,7 +31,8 @@
     "example:inbound": "node examples/inbound-client/demo.ts",
     "example:onchain": "node examples/onchain-verify/demo.ts",
     "example:activitypub": "node examples/activitypub-federation/demo.ts",
-    "example:replay": "node examples/replay-sqlite/demo.ts"
+    "example:replay": "node examples/replay-sqlite/demo.ts",
+    "example:room-agent": "node examples/room-agent/demo.ts"
   },
   "keywords": [
     "a2a",

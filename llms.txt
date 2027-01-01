@@ -28,6 +28,7 @@
 - Poppy 1.0 Merchant Wire Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/poppy-1.0.md
 - Inbound A2A v1.0 and v0.3 Wire Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/inbound-a2a.md
 - W3C ActivityPub S2S Federation & WebFinger Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/activitypub.md
+- Pomi A2A Rooms v1.0 Multi-Agent Group Rooms Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/rooms.md
 - ERC-8004 Acorn World Passport Spec (Base Mainnet `8453` + 3-Way Verification): https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/erc8004-passport.md
 - 50+ Group Rooms, 7 km Midpoint, `/p/:slug` Web Cards, and H3 Res-7 Nearby Spec: https://github.com/YUINO-INC/pomi-a2a/blob/main/spec/group-and-webcard.md
 
@@ -39,7 +40,9 @@
 - Poppy 1.0 Verifier and Test Operator: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/poppy.ts
 - Inbound A2A 8.4 Card Signer and Client: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/inbound.ts
 - W3C ActivityPub S2S, WebFinger & HTTP Signatures SDK: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/activitypub.ts
+- Pomi A2A Rooms v1.0 JWS/Webhook Verifier & PomiRoomClient SDK: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/rooms.ts
 - ERC-8004 Bidirectional & 3-Way Passport Verifier: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/erc8004.ts
 - Runnable Poppy 1.0 Merchant Server: https://github.com/YUINO-INC/pomi-a2a/blob/main/examples/poppy-merchant/server.ts
 - Runnable Inbound A2A Client Demo: https://github.com/YUINO-INC/pomi-a2a/blob/main/examples/inbound-client/demo.ts
 - Runnable W3C ActivityPub S2S Federation Demo: https://github.com/YUINO-INC/pomi-a2a/blob/main/examples/activitypub-federation/demo.ts
+- Runnable Pomi A2A Rooms v1.0 External Agent Demo: https://github.com/YUINO-INC/pomi-a2a/blob/main/examples/room-agent/demo.ts
