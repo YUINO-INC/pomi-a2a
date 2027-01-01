@@ -40,6 +40,11 @@ export interface AgentCardExtension {
   params?: JsonObject;
 }
 
+export interface Erc8004ExtensionOptions {
+  /** Omit the default `required: false` from the ERC-8004 extension. */
+  omitRequired?: boolean;
+}
+
 export interface AgentCardInterface {
   url: string;
   protocolBinding: string;
@@ -99,6 +104,8 @@ export interface SignAgentCardInput {
   privateKey: KeyObject;
   kid: string;
   jku: string;
+  /** Optional detached JWS protected header type, e.g. "JOSE". */
+  typ?: string;
   allowInsecureLocalhost?: boolean;
 }
 
@@ -132,6 +139,8 @@ export interface MintInboundTokenInput {
   targetUrl: string;
   privateKey: KeyObject;
   kid: string;
+  /** Optional JWT protected header type, e.g. "JWT". */
+  typ?: string;
   ttlSeconds?: number;
   nowMs?: number;
   jti?: string;
@@ -224,6 +233,10 @@ export interface InboundClientOptions {
   privateKey: KeyObject;
   kid: string;
   version?: string;
+  /** v1.0 SendMessage role; defaults to "user" and is ignored for v0.3. */
+  messageRole?: "user" | "ROLE_USER";
+  /** Optional protected header type on every request JWT (v1.0 and v0.3). */
+  jwtTyp?: string;
   fetchFn?: HttpFetch;
 }
 
@@ -306,6 +319,7 @@ function copyUnsignedCard(card: ExternalAgentCard): ExternalAgentCard {
 export function withErc8004Extension(
   card: ExternalAgentCard,
   registrations: readonly Erc8004RegistrationRef[],
+  options?: Erc8004ExtensionOptions,
 ): ExternalAgentCard {
   const next = copyUnsignedCard(card);
   const prevCaps =
@@ -326,13 +340,12 @@ export function withErc8004Extension(
       agentRegistry: r.agentRegistry.toLowerCase(),
     });
   }
-  extensions.push({
-    uri: ERC8004_EXTENSION_URI,
-    required: false,
-    params: {
-      registrations: normalizedRegs,
-    },
-  });
+  const extension: AgentCardExtension = { uri: ERC8004_EXTENSION_URI };
+  if (options?.omitRequired !== true) {
+    extension.required = false;
+  }
+  extension.params = { registrations: normalizedRegs };
+  extensions.push(extension);
 
   const nextCapabilities: AgentCardCapabilities = {};
   if (prevCaps) {
@@ -347,19 +360,27 @@ export function withErc8004Extension(
   return next;
 }
 
+function addProtectedTyp(header: JsonObject, typ: unknown): void {
+  if (typ === undefined) {
+    return;
+  }
+  if (typeof typ !== "string" || typ.length === 0) {
+    throw new TypeError("typ must be a non-empty string");
+  }
+  header.typ = typ;
+}
+
 /** Signs an Agent Card per A2A 8.4 using RFC 8785 canonical JSON and detached ES256 JWS. */
 export function signAgentCard(card: ExternalAgentCard, input: SignAgentCardInput): SignedAgentCard {
   const normalizedJku = normalizeHttpsUrl(input.jku, input.allowInsecureLocalhost === true);
   if (!normalizedJku) {
     throw new TypeError(`jku must be an HTTPS URL: ${input.jku}`);
   }
+  const header: JsonObject = { kid: input.kid, jku: normalizedJku };
+  addProtectedTyp(header, input.typ);
   const unsigned = copyUnsignedCard(card);
   const canonicalPayload = canonicalizeJson(unsigned);
-  const signature = signDetachedJws(
-    { kid: input.kid, jku: normalizedJku },
-    canonicalPayload,
-    input.privateKey,
-  );
+  const signature = signDetachedJws(header, canonicalPayload, input.privateKey);
   return {
     ...unsigned,
     signatures: [signature],
@@ -526,13 +547,15 @@ export async function verifySignedAgentCard(input: VerifySignedAgentCardInput): 
 
 /** Mints a single-use ES256 Bearer JWT (`exp - iat <= 300s`) for an inbound A2A request to Pomi. */
 export function mintInboundRequestToken(input: MintInboundTokenInput): string {
+  const header: JsonObject = { kid: input.kid };
+  addProtectedTyp(header, input.typ);
   const rawTtl = Math.trunc(input.ttlSeconds ?? 120);
   const lowBounded = rawTtl < 1 ? 1 : rawTtl;
   const ttl = lowBounded > INBOUND_MAX_TOKEN_LIFE_SECONDS ? INBOUND_MAX_TOKEN_LIFE_SECONDS : lowBounded;
   const iat = Math.floor((input.nowMs ?? Date.now()) / 1_000);
   const exp = iat + ttl;
   return signCompactJws(
-    { kid: input.kid },
+    header,
     {
       iss: input.cardUrl,
       aud: input.targetUrl,
@@ -638,6 +661,8 @@ export class InboundRpcClient implements PomiInboundClient {
   private readonly privateKey: KeyObject;
   private readonly kid: string;
   private readonly version: string;
+  private readonly messageRole: "user" | "ROLE_USER";
+  private readonly jwtTyp?: string;
   private readonly fetchFn: HttpFetch;
 
   constructor(options: InboundClientOptions) {
@@ -645,6 +670,8 @@ export class InboundRpcClient implements PomiInboundClient {
     this.privateKey = options.privateKey;
     this.kid = options.kid;
     this.version = options.version === "0.3" ? "0.3" : "1.0";
+    this.messageRole = options.messageRole === "ROLE_USER" ? "ROLE_USER" : "user";
+    this.jwtTyp = options.jwtTyp;
     this.fetchFn = options.fetchFn ?? (fetch as HttpFetch);
   }
 
@@ -659,6 +686,7 @@ export class InboundRpcClient implements PomiInboundClient {
       targetUrl,
       privateKey: this.privateKey,
       kid: this.kid,
+      typ: this.jwtTyp,
     });
     const res = await this.fetchFn(targetUrl, {
       method: "POST",
@@ -684,7 +712,7 @@ export class InboundRpcClient implements PomiInboundClient {
     const part: JsonObject = isV03 ? { kind: "text", text: input.text } : { text: input.text };
     const message: JsonObject = {
       messageId: input.messageId ?? randomId(12),
-      role: "user",
+      role: isV03 ? "user" : this.messageRole,
       parts: [part],
     };
     if (isV03) {

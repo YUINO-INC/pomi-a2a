@@ -346,7 +346,7 @@ export interface Erc8004ResolverConfig {
   /** Only these chains and registries are ever queried. */
   chains: readonly Erc8004ChainConfig[];
   document?: RegistrationFetchOptions;
-  /** Also reads `getAgentWallet(uint256)` at the pinned block and rejects when it disagrees with `getMetadata`. */
+  /** Requires `getAgentWallet(uint256)` to succeed at the pinned block and agree with `getMetadata`. */
   crossCheckAgentWallet?: boolean;
 }
 
@@ -390,6 +390,7 @@ export type Erc8004ResolutionStatus =
   | "wrong_chain"
   | "rpc_error"
   | "token_not_found"
+  | "agent_wallet_unsupported"
   | "owner_changed"
   | "uri_changed"
   | "document_changed"
@@ -410,6 +411,7 @@ function errorCategoryOf(status: Erc8004ResolutionStatus): Erc8004ErrorCategory 
     case "disallowed_registry":
     case "wrong_chain":
     case "ssrf_blocked":
+    case "agent_wallet_unsupported":
       return "policy";
     case "rpc_error":
       return "rpc";
@@ -554,8 +556,7 @@ async function readPinnedToken(
   if (
     ownerRead.status === "rejected" ||
     uriRead.status === "rejected" ||
-    metadataRead.status === "rejected" ||
-    getterRead.status === "rejected"
+    metadataRead.status === "rejected"
   ) {
     return reject(result, "token_not_found", "Registry reverted for this agentId");
   }
@@ -567,6 +568,9 @@ async function readPinnedToken(
   result.agentWalletMetadataHex = metadataRead.value;
   result.agentWallet = walletFromMetadata(metadataRead.value);
 
+  if (getterRead.status === "rejected") {
+    return reject(result, "agent_wallet_unsupported", "Registry reverted on getAgentWallet, which may be unimplemented");
+  }
   if (previous && previous.owner.toLowerCase() !== result.owner) {
     return reject(result, "owner_changed", "On-chain owner differs from the approved snapshot");
   }

@@ -21,6 +21,7 @@
     "./erc8004": "./src/erc8004.ts",
     "./erc8004-rpc": "./src/erc8004-rpc.ts",
     "./erc8004-resolver": "./src/erc8004-resolver.ts",
+    "./activitypub": "./src/activitypub.ts",
     "./replay-sqlite": "./src/replay-sqlite.ts"
   },
   "scripts": {
@@ -28,6 +29,7 @@
     "example:poppy": "node examples/poppy-merchant/server.ts",
     "example:inbound": "node examples/inbound-client/demo.ts",
     "example:onchain": "node examples/onchain-verify/demo.ts",
+    "example:activitypub": "node examples/activitypub-federation/demo.ts",
     "example:replay": "node examples/replay-sqlite/demo.ts"
   },
   "keywords": [
