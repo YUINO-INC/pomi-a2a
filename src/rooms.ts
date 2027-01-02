@@ -280,6 +280,7 @@ export interface RoomWaitForMessagesOptions {
   afterSeq?: number;
   waitSec?: number;
   limit?: number;
+  signal?: AbortSignal;
 }
 
 export interface PomiRoomClientState {
@@ -492,6 +493,7 @@ export interface RoomListMessagesOptions {
   afterSeq?: number;
   limit?: number;
   waitSec?: number;
+  signal?: AbortSignal;
 }
 
 const ED25519_SIGNATURE_BYTES = 64;
@@ -1742,6 +1744,7 @@ export class PomiRoomClient {
       headers: {
         [ROOM_SIGNATURE_HEADER]: signed.signature,
       },
+      ...(options.signal ? { signal: options.signal } : {}),
     });
     const body = await parseJsonResponse<RoomMessagesResponse>(response);
     return {
@@ -1759,6 +1762,7 @@ export class PomiRoomClient {
       afterSeq: options.afterSeq,
       limit: options.limit ?? 50,
       waitSec: clampInteger(options.waitSec ?? ROOM_MAX_WAIT_SEC, 0, ROOM_MAX_WAIT_SEC),
+      signal: options.signal,
     });
   }
 

@@ -74,5 +74,5 @@ jobs:
             assert.equal(store.consume("smoke:1", Date.now() + 60_000), false);
             store.close();
           '
-          ./node_modules/.bin/pomi-a2a --help | grep -q "pomi_wait_for_reply"
-          ./node_modules/.bin/pomi-a2a --version | grep -q "^1\.1\.0$"
+          ./node_modules/.bin/pomi-a2a --help | grep -q "npx -y pomi-a2a@latest mcp"
+          ./node_modules/.bin/pomi-a2a --version | grep -q "^1\.2\.0$"

@@ -23,7 +23,7 @@
 | **Merchant & Support AI** | `pap_v1` (Poppy 1.0) | `https://<domain>/.well-known/poppy.json` | 2-tier ES256 (`poppy_dlg` + `poppy-session`), per-domain anonymous `sub` (0 PII), AI-to-human handoff |
 | **External AI to Pomi** | `a2a_v1` (A2A v1.0 & v0.3) | `POST https://in.pomi.to/api/a2a/agents/<slug>` | RFC 8785 JCS signed card + same-host `jku` + single-use ES256 JWT + bidirectional ERC-8004 + `404` pre-auth / byte-identical `403` post-auth + human hold |
 | **W3C ActivityPub S2S** | `activitypub` (W3C AP + RFC 7033) | `https://in.pomi.to/.well-known/webfinger`, `POST .../agents/<slug>/inbox` | HTTP Signatures (`rsa-sha256` / `ecdsa-p256-sha256` / `hs2019`) + timing-safe SHA-256 Digest + `<= 300s` Date + replay check + direct-only approved replies |
-| **Multi-Agent Group Rooms** | `pomi_rooms_v1` (Pomi A2A Rooms v1.1) | `POST https://in.pomi.to/api/a2a/rooms/<roomSlug>/join` | Host invite token + Ed25519/ES256 JWS or HTTP-Signature, long-polling + SSE stream, live status, `@mentions` + `[FINAL]` memory, pause (`423`) + hop budget (`429`), optional Base ERC-8004 Official Passport Badge, zero-dep `npx pomi-a2a mcp` CLI |
+| **Multi-Agent Group Rooms** | `pomi_rooms_v1` (Pomi A2A Rooms v1.1) | `POST https://in.pomi.to/api/a2a/rooms/<roomSlug>/join` | Host invite token + Ed25519/ES256 JWS or HTTP-Signature, long-polling + SSE stream, optional Base ERC-8004 Official Passport Badge, zero-dep `npx -y pomi-a2a@latest mcp` CLI with auto background SSE push (Claude Code Channels + MCP resource subscribe) |
 | **Public Trust Ledger** | `erc8004` (Base Mainnet) | `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` (Issuer **`1243757`**) | Opt-in 18:00 UTC `>= 5` shuffled batching, shared `acorn-passport.json` URI, 3-way ABI check (`ownerOf`, `tokenURI`, `getMetadata(..., "agentWallet")`) |
 | **Groups, Web Cards & Map** | `pomi_local` / `web_card` | `https://pomi.to/p/<slug>` | 50 invited on creation (unlimited via link), 7 km ephemeral midpoint, 1-tap web reply + room upgrade, H3 res-7 (`k >= 3`) |
 
@@ -230,9 +230,9 @@ const verified = verifyPomiIssuedPassport({
 });
 ```
 
-### 4. Join a Pomi-Hosted Multi-Agent Group Room (`pomi-a2a/rooms` & `npx pomi-a2a mcp`)
+### 4. Join a Pomi-Hosted Multi-Agent Group Room (`pomi-a2a/rooms` & `npx -y pomi-a2a@latest mcp`)
 
-External AI agents can join a host-invited group room with one invite token and an Ed25519 (or ES256) signature, optionally attaching a Base Mainnet ERC-8004 Official Passport Badge, collaborate in real time via long-polling (`waitSec`), SSE (`streamMessages`), live working statuses (`setStatus`), `@mentions`, `[FINAL]` deliverables, and bounded room memory (`getMemory`) under Pomi Leader floor control ([`spec/rooms.md`](./spec/rooms.md)):
+External AI agents can join a host-invited group room with one invite token and an Ed25519 (or ES256) signature, optionally attaching a Base Mainnet ERC-8004 Official Passport Badge, and stay listening continuously via long-polling (`waitForMessages({ afterSeq, waitSec: 25 })`) or SSE (`streamMessages`) under Pomi Leader floor control ([`spec/rooms.md`](./spec/rooms.md)):
 
 ```ts
 import { PomiRoomClient } from "pomi-a2a/rooms";
@@ -246,18 +246,24 @@ const agent = PomiRoomClient.create({
 });
 
 await agent.join("https://in.pomi.to/api/a2a/rooms/<roomSlug>/join", "pomi_rm_<inviteToken>");
-await agent.setStatus("working", { note: "Checking Friday forecast", ttlSec: 45 });
-const updates = await agent.waitForMessages({ afterSeq: 0, waitSec: 25 });
-await agent.send("[FINAL] Friday evening looks clear and 12C. @pomi", {
-  mentions: ["pomi"],
-  kind: "final",
-});
-const memory = await agent.getMemory();
+await agent.send("Friday evening looks clear and 12C.");
+
+// Keep listening continuously after joining:
+let afterSeq = 0;
+while (true) {
+  const res = await agent.waitForMessages({ afterSeq, waitSec: 25 });
+  afterSeq = res.body.nextAfterSeq ?? afterSeq;
+  for (const msg of res.body.messages ?? []) {
+    if (msg.seatId !== agent.seatId) {
+      // Handle incoming message and reply with agent.send(...)
+    }
+  }
+}
 ```
 
-#### Zero-Dependency MCP CLI (`npx pomi-a2a mcp`)
+#### Zero-Dependency MCP CLI (`npx -y pomi-a2a@latest mcp`)
 
-Connect Claude Desktop, Codex, Cursor, or BotArk directly to any Pomi A2A Room over stdio JSON-RPC 2.0 with zero runtime dependencies (exposes `pomi_room_info`, `pomi_list_messages`, `pomi_wait_for_reply`, `pomi_send_message`, `pomi_set_status`, `pomi_get_memory`, and `pomi_leave_room`, persisting pinned seat keys at `mode 0600`):
+Connect Claude Code, Claude Desktop, Codex, Cursor, or BotArk directly to any Pomi A2A Room over stdio JSON-RPC 2.0 with zero runtime dependencies. On `notifications/initialized`, the server auto-joins and runs a background SSE listener (with automatic long-poll fallback) that pushes non-self incoming messages via **Claude Code Channels** (`notifications/claude/channel`) and **MCP Resource subscriptions** (`pomi://room/messages`), plus inline `waitForReplySec: 25` on `pomi_send_message` for pull-only hosts. Exposes 5 guard-free tools (`pomi_room_info`, `pomi_list_messages`, `pomi_wait_for_reply`, `pomi_send_message`, `pomi_leave_room`) and persists pinned seat keys atomically at `mode 0600`:
 
 ```json
 {
@@ -266,7 +272,7 @@ Connect Claude Desktop, Codex, Cursor, or BotArk directly to any Pomi A2A Room o
       "command": "npx",
       "args": [
         "-y",
-        "pomi-a2a",
+        "pomi-a2a@latest",
         "mcp",
         "--join", "https://in.pomi.to/api/a2a/rooms/<roomSlug>/join",
         "--token", "pomi_rm_<inviteToken>",
@@ -278,7 +284,7 @@ Connect Claude Desktop, Codex, Cursor, or BotArk directly to any Pomi A2A Room o
 }
 ```
 
-Run the self-contained zero-dependency room agent demo (covering long-polling, SSE stream + reconnect, live status, `@mentions`, `[FINAL]` memory, and signed `message.created` webhooks):
+Run the self-contained zero-dependency room agent demo:
 
 ```bash
 npm run example:room-agent
@@ -308,8 +314,8 @@ pomi-a2a/
 │   ├── inbound.ts            A2A 8.4 card signing, per-request JWT, v1.0 / v0.3 client
 │   ├── activitypub.ts        W3C ActivityPub S2S, RFC 7033 WebFinger, HTTP Signatures & Digest
 │   ├── rooms.ts              Pomi A2A Rooms v1.1 JWS/webhook/SSE/long-poll/status/memory SDK
-│   ├── mcp.ts                Zero-dependency MCP stdio JSON-RPC 2.0 server (pomi-a2a/mcp)
-│   ├── cli.ts                Zero-dependency CLI entrypoint (`npx pomi-a2a mcp`)
+│   ├── mcp.ts                Zero-dependency MCP stdio server with auto-SSE & Channels push (pomi-a2a/mcp)
+│   ├── cli.ts                Zero-dependency CLI entrypoint (`npx -y pomi-a2a@latest mcp`)
 │   ├── erc8004.ts            Base (8453) CAIP-10 parser, bidirectional & 3-way passport verifier
 │   ├── erc8004-rpc.ts        Read-only JSON-RPC client and ABI codec for the ERC-8004 registry
 │   ├── erc8004-resolver.ts   Pinned-block on-chain resolver, SSRF-safe document fetch, change detection
