@@ -13,7 +13,63 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "npm"
+      - name: Install devDependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build dist package
+        run: npm run build
       - name: Run zero-dependency test suite
         run: npm test
-      - name: Run inbound demo loopback smoke test
-        run: node examples/inbound-client/demo.ts
+      - name: Run offline demos
+        run: |
+          npm run example:inbound
+          npm run example:onchain
+          npm run example:activitypub
+          npm run example:replay
+          npm run example:room-agent
+      - name: Verify packed tarball from node_modules
+        run: |
+          TARBALL="$(npm pack --silent)"
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR" "$TARBALL"' EXIT
+          cp "$TARBALL" "$SMOKE_DIR/"
+          cd "$SMOKE_DIR"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "./$TARBALL"
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            let sqliteWarning = false;
+            process.on("warning", (w) => {
+              if (String(w.message).includes("SQLite")) sqliteWarning = true;
+            });
+            const subpaths = [
+              "@pomi/a2a",
+              "@pomi/a2a/jcs",
+              "@pomi/a2a/jws",
+              "@pomi/a2a/poppy",
+              "@pomi/a2a/inbound",
+              "@pomi/a2a/erc8004",
+              "@pomi/a2a/erc8004-rpc",
+              "@pomi/a2a/erc8004-resolver",
+              "@pomi/a2a/activitypub",
+              "@pomi/a2a/rooms",
+            ];
+            for (const sp of subpaths) {
+              const mod = await import(sp);
+              assert.ok(Object.keys(mod).length > 0, `empty module ${sp}`);
+            }
+            const root = await import("@pomi/a2a");
+            assert.equal("SqliteReplayStore" in root, false);
+            const rooms = await import("@pomi/a2a/rooms");
+            const client = rooms.PomiRoomClient.create({ name: "Smoke Agent" });
+            assert.ok(client.keyFingerprint.length > 0);
+            await new Promise((r) => setTimeout(r, 20));
+            assert.equal(sqliteWarning, false, "root or core subpath triggered SQLite warning");
+            const sqliteMod = await import("@pomi/a2a/replay-sqlite");
+            const store = sqliteMod.createSqliteReplayStore();
+            assert.equal(store.consume("smoke:1", Date.now() + 60_000), true);
+            assert.equal(store.consume("smoke:1", Date.now() + 60_000), false);
+            store.close();
+          '
