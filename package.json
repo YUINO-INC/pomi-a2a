@@ -1,16 +1,19 @@
 {
-  "name": "@pomi/a2a",
-  "version": "1.0.0",
-  "description": "Pomi A2A Open Standard v1.0: zero-dependency TypeScript reference SDK, protocol specs, and multilingual whitepapers.",
+  "name": "pomi-a2a",
+  "version": "1.1.0",
+  "description": "Pomi A2A Open Standard v1.1: zero-dependency TypeScript reference SDK, MCP room CLI, protocol specs, and multilingual whitepapers.",
   "type": "module",
   "license": "Apache-2.0",
   "homepage": "https://pomi.to/a2a",
   "repository": {
     "type": "git",
-    "url": "https://github.com/YUINO-INC/pomi-a2a.git"
+    "url": "git+https://github.com/YUINO-INC/pomi-a2a.git"
   },
   "engines": {
     "node": ">=22.18.0"
+  },
+  "bin": {
+    "pomi-a2a": "./dist/cli.js"
   },
   "files": [
     "dist",
@@ -66,10 +69,14 @@
     "./rooms": {
       "types": "./dist/rooms.d.ts",
       "import": "./dist/rooms.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp.d.ts",
+      "import": "./dist/mcp.js"
     }
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && node -e 'const fs=require(\"node:fs\");for(const f of fs.readdirSync(\"dist\")){if(!f.endsWith(\".d.ts\"))continue;const p=\"dist/\"+f;fs.writeFileSync(p,fs.readFileSync(p,\"utf8\").replace(/from \"\\.\\/([^\"]+)\\.ts\"/g,\"from \\\"./$1.js\\\"\"));}'",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node -e 'const fs=require(\"node:fs\");for(const f of fs.readdirSync(\"dist\")){if(!f.endsWith(\".d.ts\"))continue;const p=\"dist/\"+f;fs.writeFileSync(p,fs.readFileSync(p,\"utf8\").replace(/from \"\\.\\/([^\"]+)\\.ts\"/g,\"from \\\"./$1.js\\\"\"));}fs.chmodSync(\"dist/cli.js\",0o755);'",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prepublishOnly": "npm run build && npm test",
     "test": "node --test test/*.test.ts",

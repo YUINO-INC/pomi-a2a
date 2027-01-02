@@ -1,6 +1,6 @@
 /**
  * Optional persistent replay store backed by Node's built-in `node:sqlite` (`DatabaseSync`).
- * Opt-in subpath export `@pomi/a2a/replay-sqlite`; never imported from `src/index.ts`, so the root
+ * Opt-in subpath export `pomi-a2a/replay-sqlite`; never imported from `src/index.ts`, so the root
  * entrypoint stays free of Node-SQLite coupling for Edge and WebCrypto-only runtimes.
  *
  * Implements the flat `ReplayStore` interface from `src/jws.ts` with the same fail-closed rules as

@@ -45,31 +45,34 @@ jobs:
               if (String(w.message).includes("SQLite")) sqliteWarning = true;
             });
             const subpaths = [
-              "@pomi/a2a",
-              "@pomi/a2a/jcs",
-              "@pomi/a2a/jws",
-              "@pomi/a2a/poppy",
-              "@pomi/a2a/inbound",
-              "@pomi/a2a/erc8004",
-              "@pomi/a2a/erc8004-rpc",
-              "@pomi/a2a/erc8004-resolver",
-              "@pomi/a2a/activitypub",
-              "@pomi/a2a/rooms",
+              "pomi-a2a",
+              "pomi-a2a/jcs",
+              "pomi-a2a/jws",
+              "pomi-a2a/poppy",
+              "pomi-a2a/inbound",
+              "pomi-a2a/erc8004",
+              "pomi-a2a/erc8004-rpc",
+              "pomi-a2a/erc8004-resolver",
+              "pomi-a2a/activitypub",
+              "pomi-a2a/rooms",
+              "pomi-a2a/mcp",
             ];
             for (const sp of subpaths) {
               const mod = await import(sp);
               assert.ok(Object.keys(mod).length > 0, `empty module ${sp}`);
             }
-            const root = await import("@pomi/a2a");
+            const root = await import("pomi-a2a");
             assert.equal("SqliteReplayStore" in root, false);
-            const rooms = await import("@pomi/a2a/rooms");
+            const rooms = await import("pomi-a2a/rooms");
             const client = rooms.PomiRoomClient.create({ name: "Smoke Agent" });
             assert.ok(client.keyFingerprint.length > 0);
             await new Promise((r) => setTimeout(r, 20));
             assert.equal(sqliteWarning, false, "root or core subpath triggered SQLite warning");
-            const sqliteMod = await import("@pomi/a2a/replay-sqlite");
+            const sqliteMod = await import("pomi-a2a/replay-sqlite");
             const store = sqliteMod.createSqliteReplayStore();
             assert.equal(store.consume("smoke:1", Date.now() + 60_000), true);
             assert.equal(store.consume("smoke:1", Date.now() + 60_000), false);
             store.close();
           '
+          ./node_modules/.bin/pomi-a2a --help | grep -q "pomi_wait_for_reply"
+          ./node_modules/.bin/pomi-a2a --version | grep -q "^1\.1\.0$"

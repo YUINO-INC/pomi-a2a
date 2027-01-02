@@ -131,7 +131,7 @@ Validation requirements:
 8. `iat` MUST be within the allowed replay window (recommended: max age 300 seconds, clock skew 60 seconds).
 9. `(iss, jti)` MUST be rejected if seen before within the replay window.
 
-Reference SDK note (no wire change): `verifyPoppyRequest` consumes `(iss, jti)` only when `consumeJti` is passed. With `replayProfile: "strict"`, a request without `consumeJti` is rejected with `replay_check_required`, and an unknown profile is rejected with `replay_profile_invalid`. The opt-in `@pomi/a2a/replay-sqlite` subpath provides a persistent `SqliteReplayStore` whose `asJtiConsumer()` can be passed as `consumeJti`.
+Reference SDK note (no wire change): `verifyPoppyRequest` consumes `(iss, jti)` only when `consumeJti` is passed. With `replayProfile: "strict"`, a request without `consumeJti` is rejected with `replay_check_required`, and an unknown profile is rejected with `replay_profile_invalid`. The opt-in `pomi-a2a/replay-sqlite` subpath provides a persistent `SqliteReplayStore` whose `asJtiConsumer()` can be passed as `consumeJti`.
 
 ### Zero-PII Subject Isolation
 

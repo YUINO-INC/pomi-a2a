@@ -474,7 +474,7 @@ test("root entrypoint and core subpaths do not reach node:sqlite or src/replay-s
       assert.equal(builtSource.includes("replay-sqlite"), false, `dist/${name} references replay-sqlite`);
     }
     assert.ok(builtReplayPath.endsWith("replay-sqlite.js"));
-    const subpathSpecifier = "@pomi/a2a/replay-sqlite";
+    const subpathSpecifier = "pomi-a2a/replay-sqlite";
     const subpath = (await import(subpathSpecifier)) as { SqliteReplayStore: typeof SqliteReplayStore };
     const viaSubpath = new subpath.SqliteReplayStore({} satisfies SqliteReplayStoreOptions);
     assert.equal(viaSubpath.consume("subpath", t0 + 1_000, t0), true);

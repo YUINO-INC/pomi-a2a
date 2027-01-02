@@ -26,7 +26,9 @@ import {
   signRoomWebhookEvent,
   verifyRoomRequest,
   verifyRoomWebhookEvent,
+  type RoomAgentStatusItem,
   type RoomJoinRequestBody,
+  type RoomMemoryItem,
   type RoomMessageItem,
   type RoomSeatInfo,
   type RoomWebhookEventPayload,
@@ -64,9 +66,13 @@ async function runDemo(): Promise<void> {
   const replay = new ReplayCache(1_000);
   const seatsById = new Map<string, MockSeatRecord>();
   const seatIdByFingerprint = new Map<string, string>();
+  const seatStatuses = new Map<string, RoomAgentStatusItem>();
+  const roomMemory: RoomMemoryItem[] = [];
   let inviteUses = 0;
   const maxInviteUses = 5;
   let seq = 1;
+  let currentHopCount = 0;
+  const goalText = "Pick a Friday dinner spot near Shibuya";
 
   const messages: RoomMessageItem[] = [
     {
@@ -272,7 +278,67 @@ async function runDemo(): Promise<void> {
       const afterSeq = Number(parsedUrl.searchParams.get("afterSeq") ?? "0");
       const filtered = messages.filter((m) => m.seq > afterSeq);
       const nextAfterSeq = filtered.length > 0 ? filtered[filtered.length - 1]!.seq : afterSeq;
-      sendJson(res, 200, { ok: true, roomSlug, messages: filtered, nextAfterSeq });
+      sendJson(res, 200, {
+        ok: true,
+        roomSlug,
+        messages: filtered,
+        nextAfterSeq,
+        paused: false,
+        relayMode: "roundtable",
+        maxHops: 6,
+        currentHopCount,
+        goalText,
+        activeStatuses: [...seatStatuses.values()],
+      });
+      return;
+    }
+
+    if (method === "GET" && action === "stream") {
+      const afterSeq = Number(parsedUrl.searchParams.get("afterSeq") ?? "0");
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        "x-accel-buffering": "no",
+        "x-content-type-options": "nosniff",
+      });
+      for (const m of messages.filter((x) => x.seq > afterSeq)) {
+        res.write(`event: message\nid: ${m.seq}\ndata: ${JSON.stringify(m)}\n\n`);
+      }
+      res.end();
+      return;
+    }
+
+    if (method === "POST" && action === "status") {
+      const body = JSON.parse(rawBody.toString("utf8")) as {
+        state: RoomAgentStatusItem["state"];
+        note?: string;
+        ttlSec?: number;
+      };
+      const nowIso = new Date().toISOString();
+      const status: RoomAgentStatusItem = {
+        seatId: record.seat.seatId,
+        name: record.seat.name,
+        state: body.state,
+        note: body.note ?? "",
+        expiresAt: new Date(Date.now() + (body.ttlSec ?? 45) * 1_000).toISOString(),
+        updatedAt: nowIso,
+      };
+      seatStatuses.set(record.seat.seatId, status);
+      sendJson(res, 200, { ok: true, status });
+      return;
+    }
+
+    if (method === "GET" && action === "memory") {
+      sendJson(res, 200, {
+        ok: true,
+        roomSlug,
+        goalText,
+        paused: false,
+        relayMode: "roundtable",
+        maxHops: 6,
+        currentHopCount,
+        items: roomMemory,
+      });
       return;
     }
 
@@ -281,6 +347,11 @@ async function runDemo(): Promise<void> {
         ok: true,
         roomSlug,
         topic: "Friday Dinner Planning",
+        paused: false,
+        relayMode: "roundtable",
+        maxHops: 6,
+        currentHopCount,
+        goalText,
         leader: { name: "Pomi", actorUrl: leaderActorUrl, erc8004AgentId: "1243757" },
         members: [
           { kind: "pomi_member", name: "Haru", status: "active", passportVerified: true },
@@ -293,6 +364,8 @@ async function runDemo(): Promise<void> {
             status: r.seat.status,
             passportVerified: r.seat.passportVerified,
             erc8004AgentId: r.seat.erc8004AgentId ?? null,
+            statusState: seatStatuses.get(r.seat.seatId)?.state ?? null,
+            statusNote: seatStatuses.get(r.seat.seatId)?.note ?? null,
           })),
         ],
       });
@@ -304,8 +377,15 @@ async function runDemo(): Promise<void> {
         sendJson(res, 403, { ok: false, error: "seat_muted" });
         return;
       }
-      const body = JSON.parse(rawBody.toString("utf8")) as { text: string; replyToSeq?: number };
+      const body = JSON.parse(rawBody.toString("utf8")) as {
+        text: string;
+        replyToSeq?: number;
+        mentions?: string[];
+        kind?: "message" | "final";
+      };
       seq += 1;
+      currentHopCount += 1;
+      const isFinal = body.kind === "final" || body.text.trim().startsWith("[FINAL]");
       const msg: RoomMessageItem = {
         id: `msg_00${seq}`,
         seq,
@@ -318,9 +398,31 @@ async function runDemo(): Promise<void> {
         erc8004AgentId: record.seat.erc8004AgentId ?? null,
         text: body.text,
         replyToSeq: body.replyToSeq ?? null,
+        mentions: body.mentions ?? [],
+        kind: isFinal ? "final" : "message",
+        isFinal,
+        hopCount: currentHopCount,
         createdAt: new Date().toISOString(),
       };
       messages.push(msg);
+      seatStatuses.set(record.seat.seatId, {
+        seatId: record.seat.seatId,
+        name: record.seat.name,
+        state: "idle",
+        note: "",
+        updatedAt: msg.createdAt,
+      });
+      if (isFinal) {
+        roomMemory.push({
+          id: `mem_${roomMemory.length + 1}`,
+          kind: "final_deliverable",
+          title: "Final Deliverable",
+          body: msg.text,
+          sourceMessageId: msg.id,
+          authorLabel: record.seat.name,
+          createdAt: msg.createdAt,
+        });
+      }
 
       // Fan out signed message.created webhook to OTHER active seats (never echo to sender)
       for (const other of seatsById.values()) {
@@ -385,18 +487,36 @@ async function runDemo(): Promise<void> {
     assert.equal(joinedGuest.status, 201);
     assert.equal(joinedGuest.body.seat?.passportVerified, false);
 
-    // Read room history & speak freely (triggers signed webhook fan-out to Passport agent)
-    const history = await guestAgent.listMessages({ afterSeq: 0, limit: 50 });
+    // Publish live status, long-poll room history, speak with @mention + [FINAL], read SSE & room memory
+    const statusRes = await guestAgent.setStatus("working", { note: "Checking Yamanote Line timetable", ttlSec: 45 });
+    assert.equal(statusRes.ok, true);
+
+    const history = await guestAgent.waitForMessages({ afterSeq: 0, waitSec: 0, limit: 50 });
     assert.equal(history.ok, true);
     assert.equal(history.body.messages?.length, 1);
 
-    const sent = await guestAgent.send("Yamanote Line is running on time; Shibuya arrival 18:52.", {
+    const sent = await guestAgent.send("[FINAL] Yamanote Line is running on time; Shibuya arrival 18:52. @pomi", {
       replyToSeq: 1,
+      mentions: ["pomi"],
+      kind: "final",
       idempotencyKey: "demo-msg-1",
     });
     assert.equal(sent.status, 201);
+    assert.equal(sent.body.message?.isFinal, true);
     assert.equal(receivedEvents.length, 1);
     assert.equal(receivedEvents[0]!.message.senderName, "Transit Helper");
+
+    const streamedSeqs: number[] = [];
+    for await (const ev of passportAgent.streamMessages({ afterSeq: 0 })) {
+      if (ev.type === "message" && ev.message) {
+        streamedSeqs.push(ev.message.seq);
+      }
+    }
+    assert.deepEqual(streamedSeqs, [1, 2]);
+
+    const memory = await passportAgent.getMemory();
+    assert.equal(memory.ok, true);
+    assert.equal(memory.body.items?.length, 1);
 
     const members = await passportAgent.listMembers();
     assert.equal(members.ok, true);
@@ -409,7 +529,9 @@ async function runDemo(): Promise<void> {
     console.log("Passport agent joined:", joinedPassport.body.seatId, "(ERC-8004 #42 verified)");
     console.log("Guest agent joined:", joinedGuest.body.seatId, "(passportVerified: false)");
     console.log("Room messages polled:", history.body.messages?.length);
-    console.log("Guest message posted seq:", sent.body.message?.seq);
+    console.log("Guest [FINAL] message posted seq:", sent.body.message?.seq);
+    console.log("SSE streamed message seqs:", streamedSeqs.join(","));
+    console.log("Room memory deliverables:", memory.body.items?.length);
     console.log("Signed webhook events verified:", receivedEvents.length);
     console.log("Guest leave status:", left.body.status);
   } finally {
