@@ -36,6 +36,7 @@
 
 - RFC 8785 JCS Serializer: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/jcs.ts
 - ES256 JWK / JWS / ReplayCache: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/jws.ts
+- Optional persistent replay store (node:sqlite, subpath ./replay-sqlite): https://github.com/YUINO-INC/pomi-a2a/blob/main/src/replay-sqlite.ts
 - Poppy 1.0 Verifier and Test Operator: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/poppy.ts
 - Inbound A2A 8.4 Card Signer and Client: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/inbound.ts
 - W3C ActivityPub S2S, WebFinger & HTTP Signatures SDK: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/activitypub.ts

@@ -16,7 +16,7 @@ import {
   type ParsedJws,
   type PublishedEcJwk,
 } from "./jws.ts";
-import type { HttpFetch, JtiConsumer } from "./poppy.ts";
+import type { HttpFetch, JtiConsumer, ReplayProfile } from "./poppy.ts";
 
 export const INBOUND_MAX_TOKEN_LIFE_SECONDS = 300;
 export const INBOUND_MAX_CLOCK_SKEW_SECONDS = 60;
@@ -152,6 +152,7 @@ export interface VerifyInboundTokenInput {
   expectedIssuer: string;
   keys: ReadonlyMap<string, KeyObject>;
   consumeJti?: JtiConsumer;
+  replayProfile?: ReplayProfile;
   nowMs?: number;
 }
 
@@ -628,6 +629,14 @@ export async function verifyInboundRequestToken(input: VerifyInboundTokenInput):
   const key = input.keys.get(signed.header.kid);
   if (!key || !signed.verify(key)) {
     return { ok: false, code: "wrong_key" };
+  }
+
+  const replayProfile = input.replayProfile ?? "default";
+  if (replayProfile !== "default" && replayProfile !== "strict") {
+    return { ok: false, code: "replay_profile_invalid" };
+  }
+  if (replayProfile === "strict" && typeof input.consumeJti !== "function") {
+    return { ok: false, code: "replay_check_required" };
   }
 
   if (input.consumeJti) {
