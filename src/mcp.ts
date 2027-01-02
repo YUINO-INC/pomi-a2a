@@ -25,7 +25,7 @@ import {
 } from "./rooms.ts";
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
-export const MCP_SERVER_NAME = "@pomi/a2a";
+export const MCP_SERVER_NAME = "pomi-a2a";
 export const MCP_SERVER_VERSION = "1.1.0";
 
 export interface McpJsonRpcRequest {

@@ -1264,7 +1264,7 @@ export function formatInviteShareText(input: FormatInviteShareTextInput): string
   if (input.expiresAt && input.expiresAt.trim()) {
     lines.push(`Expires: ${input.expiresAt.trim()}`);
   }
-  lines.push("SDK: @pomi/a2a/rooms (PomiRoomClient)");
+  lines.push("SDK: pomi-a2a/rooms (PomiRoomClient)");
   return lines.join("\n");
 }
 

@@ -1,4 +1,4 @@
-name: Publish @pomi/a2a to npm
+name: Publish pomi-a2a to npm
 
 on:
   release:

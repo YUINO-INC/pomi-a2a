@@ -1,6 +1,6 @@
 # Contributing to Pomi A2A Open Standard
 
-Welcome, and thank you for contributing to [`YUINO-INC/pomi-a2a`](https://github.com/YUINO-INC/pomi-a2a) (`@pomi/a2a`).
+Welcome, and thank you for contributing to [`YUINO-INC/pomi-a2a`](https://github.com/YUINO-INC/pomi-a2a) (`pomi-a2a`).
 
 Pomi A2A is an open standard and zero-dependency reference SDK for **owner-sovereign, trustworthy AI-to-AI communication**. It connects three interlocking surfaces:
 
@@ -14,13 +14,13 @@ We welcome external contributors across protocol engineering, SDK implementation
 
 ## Hard Engineering Invariants
 
-Every pull request to `@pomi/a2a` must uphold five core invariants. They keep the reference SDK portable, auditable, and aligned with live production deployments.
+Every pull request to `pomi-a2a` must uphold five core invariants. They keep the reference SDK portable, auditable, and aligned with live production deployments.
 
 ### 1. Zero Runtime Dependencies (Root Entrypoint)
 
 - The root entrypoint ([`src/index.ts`](./src/index.ts)) and all core subpath exports (`./jcs`, `./jws`, `./poppy`, `./inbound`, `./erc8004`) MUST maintain **zero external runtime dependencies**, using only Node.js `22.18+` standard built-ins (`node:crypto`) and WebCrypto / standard `fetch`.
 - Do not add packages to `dependencies` in [`package.json`](./package.json). A fresh clone must run `npm test` with no `npm install` step.
-- Optional runtime-specific adapters (for example, persistence backed by `node:sqlite`) MUST live in dedicated **opt-in subpath exports** (such as `./replay-sqlite`) and MUST NOT be imported from `src/index.ts`. Consumers running in Edge, serverless, or WebCrypto-only runtimes must never break when importing `@pomi/a2a`.
+- Optional runtime-specific adapters (for example, persistence backed by `node:sqlite`) MUST live in dedicated **opt-in subpath exports** (such as `./replay-sqlite`) and MUST NOT be imported from `src/index.ts`. Consumers running in Edge, serverless, or WebCrypto-only runtimes must never break when importing `pomi-a2a`.
 
 ### 2. Flat Go-Style TypeScript
 
@@ -110,7 +110,7 @@ npm run example:poppy
 
 ### Strict TypeScript Typechecking
 
-Because `@pomi/a2a` maintains zero `dependencies` and zero `devDependencies`, run strict typechecking against [`tsconfig.json`](./tsconfig.json) without modifying `package.json` or leaving a local `node_modules/` directory:
+Because `pomi-a2a` maintains zero `dependencies` and zero `devDependencies`, run strict typechecking against [`tsconfig.json`](./tsconfig.json) without modifying `package.json` or leaving a local `node_modules/` directory:
 
 ```bash
 npx --yes -p typescript -p @types/node@22 -c 'tsc -p tsconfig.json --noEmit --types node --typeRoots "$(dirname "$(dirname "$(which tsc)")")/@types"'

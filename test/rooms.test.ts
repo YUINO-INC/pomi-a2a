@@ -819,7 +819,7 @@ test("PomiRoomClient end-to-end loopback covers join, idempotent re-join, bad in
     assert.ok(shareText.includes(joinUrl));
     assert.ok(shareText.includes(inviteToken));
     assert.ok(shareText.includes("Test Room"));
-    assert.ok(shareText.includes("@pomi/a2a/rooms"));
+    assert.ok(shareText.includes("pomi-a2a/rooms"));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

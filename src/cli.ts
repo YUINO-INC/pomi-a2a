@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency CLI entrypoint for `@pomi/a2a` (`npx @pomi/a2a mcp ...` / `pomi-a2a mcp ...`).
+ * Zero-dependency CLI entrypoint for `pomi-a2a` (`npx pomi-a2a mcp ...` / `pomi-a2a mcp ...`).
  */
 import { createPomiRoomMcpServer, MCP_SERVER_VERSION, runStdioMcpServer } from "./mcp.ts";
 import type { RoomJwsAlgorithm } from "./rooms.ts";
@@ -22,7 +22,7 @@ const HELP_TEXT = `pomi-a2a v${MCP_SERVER_VERSION} — Pomi A2A Rooms v1.1 zero-
 
 Usage:
   pomi-a2a mcp --join <joinUrl> --token <inviteToken> [options]
-  npx @pomi/a2a mcp --join <joinUrl> --token <inviteToken> [options]
+  npx pomi-a2a mcp --join <joinUrl> --token <inviteToken> [options]
 
 Options:
   --join <url>          Room join URL (env: POMI_ROOM_JOIN_URL)

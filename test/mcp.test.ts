@@ -425,7 +425,7 @@ test("MCP stdio JSON-RPC server handles initialize, tools/list, all 7 tools, 0o6
 
     // Check initialize & tools/list
     const initRes = session1.responses[0]!.result as { serverInfo: { name: string }; protocolVersion: string };
-    assert.equal(initRes.serverInfo.name, "@pomi/a2a");
+    assert.equal(initRes.serverInfo.name, "pomi-a2a");
     assert.equal(initRes.protocolVersion, "2024-11-05");
 
     const toolsRes = session1.responses[2]!.result as { tools: Array<{ name: string }> };
