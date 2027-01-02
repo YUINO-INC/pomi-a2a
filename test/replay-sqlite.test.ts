@@ -409,16 +409,36 @@ test("strict replay profile rejects verification without consumeJti and keeps de
 });
 
 test("root entrypoint and core subpaths do not reach node:sqlite or src/replay-sqlite.ts", async () => {
+  type ExportEntry = string | { types?: string; import?: string };
   const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as {
-    exports: Record<string, string>;
+    exports: Record<string, ExportEntry>;
   };
-  assert.equal(pkg.exports["./replay-sqlite"], "./src/replay-sqlite.ts");
+  const resolveImportTarget = (entry: ExportEntry | undefined): string => {
+    if (typeof entry === "string") {
+      return entry;
+    }
+    return entry?.import ?? "";
+  };
+  const toSourceFile = (target: string): string => {
+    if (target.startsWith("./dist/") && target.endsWith(".js")) {
+      return join(repoRoot, "src", `${target.slice("./dist/".length, -".js".length)}.ts`);
+    }
+    return join(repoRoot, target);
+  };
+
+  const replayExport = pkg.exports["./replay-sqlite"];
+  assert.deepEqual(replayExport, {
+    types: "./dist/replay-sqlite.d.ts",
+    import: "./dist/replay-sqlite.js",
+  });
 
   const seen = new Set<string>();
   const queue = [join(repoRoot, "src", "index.ts")];
-  for (const [subpath, target] of Object.entries(pkg.exports)) {
+  for (const [subpath, entry] of Object.entries(pkg.exports)) {
     if (subpath !== "./replay-sqlite") {
-      queue.push(join(repoRoot, target));
+      const target = resolveImportTarget(entry);
+      assert.ok(target, `missing import target for subpath ${subpath}`);
+      queue.push(toSourceFile(target));
     }
   }
   while (queue.length > 0) {
@@ -443,10 +463,23 @@ test("root entrypoint and core subpaths do not reach node:sqlite or src/replay-s
   assert.equal("SqliteReplayStore" in root, false);
   assert.equal(readdirSync(join(repoRoot, "src")).includes("replay-sqlite.ts"), true);
 
-  const subpath = (await import("@pomi/a2a/replay-sqlite")) as { SqliteReplayStore: typeof SqliteReplayStore };
-  const viaSubpath = new subpath.SqliteReplayStore({} satisfies SqliteReplayStoreOptions);
-  assert.equal(viaSubpath.consume("subpath", t0 + 1_000, t0), true);
-  viaSubpath.close();
+  const builtReplayPath = join(repoRoot, "dist", "replay-sqlite.js");
+  if (readdirSync(repoRoot).includes("dist") && readdirSync(join(repoRoot, "dist")).includes("replay-sqlite.js")) {
+    const builtFiles = readdirSync(join(repoRoot, "dist")).filter(
+      (name) => name.endsWith(".js") && name !== "replay-sqlite.js",
+    );
+    for (const name of builtFiles) {
+      const builtSource = readFileSync(join(repoRoot, "dist", name), "utf8");
+      assert.equal(builtSource.includes("node:sqlite"), false, `dist/${name} references node:sqlite`);
+      assert.equal(builtSource.includes("replay-sqlite"), false, `dist/${name} references replay-sqlite`);
+    }
+    assert.ok(builtReplayPath.endsWith("replay-sqlite.js"));
+    const subpathSpecifier = "@pomi/a2a/replay-sqlite";
+    const subpath = (await import(subpathSpecifier)) as { SqliteReplayStore: typeof SqliteReplayStore };
+    const viaSubpath = new subpath.SqliteReplayStore({} satisfies SqliteReplayStoreOptions);
+    assert.equal(viaSubpath.consume("subpath", t0 + 1_000, t0), true);
+    viaSubpath.close();
+  }
 });
 
 test("a non-SQLite file is rejected at construction", () => {

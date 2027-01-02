@@ -12,20 +12,66 @@
   "engines": {
     "node": ">=22.18.0"
   },
+  "files": [
+    "dist",
+    "spec",
+    "README.md",
+    "LICENSE",
+    "llms.txt"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
-    ".": "./src/index.ts",
-    "./jcs": "./src/jcs.ts",
-    "./jws": "./src/jws.ts",
-    "./poppy": "./src/poppy.ts",
-    "./inbound": "./src/inbound.ts",
-    "./erc8004": "./src/erc8004.ts",
-    "./erc8004-rpc": "./src/erc8004-rpc.ts",
-    "./erc8004-resolver": "./src/erc8004-resolver.ts",
-    "./activitypub": "./src/activitypub.ts",
-    "./replay-sqlite": "./src/replay-sqlite.ts",
-    "./rooms": "./src/rooms.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./jcs": {
+      "types": "./dist/jcs.d.ts",
+      "import": "./dist/jcs.js"
+    },
+    "./jws": {
+      "types": "./dist/jws.d.ts",
+      "import": "./dist/jws.js"
+    },
+    "./poppy": {
+      "types": "./dist/poppy.d.ts",
+      "import": "./dist/poppy.js"
+    },
+    "./inbound": {
+      "types": "./dist/inbound.d.ts",
+      "import": "./dist/inbound.js"
+    },
+    "./erc8004": {
+      "types": "./dist/erc8004.d.ts",
+      "import": "./dist/erc8004.js"
+    },
+    "./erc8004-rpc": {
+      "types": "./dist/erc8004-rpc.d.ts",
+      "import": "./dist/erc8004-rpc.js"
+    },
+    "./erc8004-resolver": {
+      "types": "./dist/erc8004-resolver.d.ts",
+      "import": "./dist/erc8004-resolver.js"
+    },
+    "./activitypub": {
+      "types": "./dist/activitypub.d.ts",
+      "import": "./dist/activitypub.js"
+    },
+    "./replay-sqlite": {
+      "types": "./dist/replay-sqlite.d.ts",
+      "import": "./dist/replay-sqlite.js"
+    },
+    "./rooms": {
+      "types": "./dist/rooms.d.ts",
+      "import": "./dist/rooms.js"
+    }
   },
   "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node -e 'const fs=require(\"node:fs\");for(const f of fs.readdirSync(\"dist\")){if(!f.endsWith(\".d.ts\"))continue;const p=\"dist/\"+f;fs.writeFileSync(p,fs.readFileSync(p,\"utf8\").replace(/from \"\\.\\/([^\"]+)\\.ts\"/g,\"from \\\"./$1.js\\\"\"));}'",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "npm run build && npm test",
     "test": "node --test test/*.test.ts",
     "example:poppy": "node examples/poppy-merchant/server.ts",
     "example:inbound": "node examples/inbound-client/demo.ts",
@@ -33,6 +79,10 @@
     "example:activitypub": "node examples/activitypub-federation/demo.ts",
     "example:replay": "node examples/replay-sqlite/demo.ts",
     "example:room-agent": "node examples/room-agent/demo.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
   },
   "keywords": [
     "a2a",
