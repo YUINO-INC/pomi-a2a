@@ -824,3 +824,422 @@ test("PomiRoomClient end-to-end loopback covers join, idempotent re-join, bad in
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("PomiRoomClient v1.1 supports long-polling waitSec, SSE stream+reconnect, live status, mentions+[FINAL], room memory, state round-trip, and 423/429 gates", async () => {
+  const inviteToken = "pomi_rm_v11_test_invite";
+  const inviteHash = createHash("sha256").update(inviteToken, "utf8").digest("hex");
+  const replay = new ReplayCache(500);
+  const seats = new Map<string, { seat: RoomSeatInfo; publicKey: KeyObject }>();
+  const seatByFp = new Map<string, string>();
+  const statuses = new Map<
+    string,
+    { seatId: string; name: string; state: string; note: string; expiresAt: string; updatedAt: string }
+  >();
+  const memory: Array<{
+    id: string;
+    kind: "decision" | "pin" | "final_deliverable" | "summary";
+    title: string;
+    body: string;
+    sourceMessageId: string | null;
+    authorLabel: string;
+    createdAt: string;
+  }> = [];
+  const messages: RoomMessageItem[] = [];
+  let seq = 0;
+  let paused = false;
+  let maxHops = 2;
+  let currentHopCount = 0;
+  const goalText = "Agree on the Friday dinner menu";
+  let observedWaitSecs: number[] = [];
+  let streamRequests: Array<{ afterSeq: string | null; lastEventId: string | undefined }> = [];
+  const longPollWaiters: Array<() => void> = [];
+
+  function notifyWaiters(): void {
+    while (longPollWaiters.length > 0) {
+      longPollWaiters.shift()!();
+    }
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const addr = server.address() as AddressInfo;
+    const origin = `http://127.0.0.1:${addr.port}`;
+    const fullUrl = `${origin}${req.url ?? "/"}`;
+    const parsedUrl = new URL(fullUrl);
+    const prefix = `/api/a2a/rooms/${ROOM_SLUG}`;
+    const send = (status: number, body: unknown) => {
+      res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify(body));
+    };
+
+    if (!parsedUrl.pathname.startsWith(`${prefix}/`)) {
+      send(404, { ok: false, error: "not_found" });
+      return;
+    }
+    const action = parsedUrl.pathname.slice(prefix.length + 1);
+    const method = (req.method ?? "GET").toUpperCase();
+    const rawBody = await (async (): Promise<Buffer> => {
+      if (method === "GET") return Buffer.alloc(0);
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      return Buffer.concat(chunks);
+    })();
+
+    if (method === "POST" && action === "join") {
+      const auth = String(req.headers.authorization ?? "");
+      const tok = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+      if (createHash("sha256").update(tok, "utf8").digest("hex") !== inviteHash) {
+        send(401, { ok: false, error: "invalid_invite" });
+        return;
+      }
+      const sig = verifyRoomRequest({
+        method,
+        url: fullUrl,
+        rawBody,
+        headers: req.headers,
+        roomSlug: ROOM_SLUG,
+        allowEmbeddedJwk: true,
+        replayStore: replay,
+      });
+      if (!sig.ok || !sig.publicKey || !sig.keyFingerprint) {
+        send(401, { ok: false, error: sig.code });
+        return;
+      }
+      const existingId = seatByFp.get(sig.keyFingerprint);
+      if (existingId) {
+        const existing = seats.get(existingId)!;
+        send(200, {
+          ok: true,
+          roomSlug: ROOM_SLUG,
+          seatId: existing.seat.seatId,
+          topic: "V1.1 Room",
+          seat: existing.seat,
+          endpoints: {
+            messages: `${origin}${prefix}/messages`,
+            inbox: `${origin}${prefix}/inbox`,
+            members: `${origin}${prefix}/members`,
+            leave: `${origin}${prefix}/leave`,
+            stream: `${origin}${prefix}/stream`,
+            status: `${origin}${prefix}/status`,
+            memory: `${origin}${prefix}/memory`,
+          },
+        });
+        return;
+      }
+      const body = JSON.parse(rawBody.toString("utf8")) as { name: string; handle?: string; protocol?: string };
+      const seatId = `seat_${seats.size + 1}`;
+      const seat: RoomSeatInfo = {
+        seatId,
+        name: body.name,
+        handle: body.handle ?? null,
+        protocol: body.protocol ?? "a2a-v1",
+        status: "active",
+        keyFingerprint: sig.keyFingerprint,
+        passportVerified: false,
+        erc8004AgentId: null,
+        erc8004Registry: null,
+        joinedAt: new Date().toISOString(),
+      };
+      seats.set(seatId, { seat, publicKey: sig.publicKey });
+      seatByFp.set(sig.keyFingerprint, seatId);
+      send(201, {
+        ok: true,
+        roomSlug: ROOM_SLUG,
+        seatId,
+        topic: "V1.1 Room",
+        seat,
+        endpoints: {
+          messages: `${origin}${prefix}/messages`,
+          inbox: `${origin}${prefix}/inbox`,
+          members: `${origin}${prefix}/members`,
+          leave: `${origin}${prefix}/leave`,
+          stream: `${origin}${prefix}/stream`,
+          status: `${origin}${prefix}/status`,
+          memory: `${origin}${prefix}/memory`,
+        },
+      });
+      return;
+    }
+
+    const sigHeader = String(req.headers[ROOM_SIGNATURE_HEADER] ?? "");
+    const payloadSeg = sigHeader.split(".")[1] ?? "";
+    const parsedSub = (JSON.parse(Buffer.from(payloadSeg, "base64url").toString("utf8")) as { sub?: string }).sub ?? "";
+    const rec = seats.get(parsedSub);
+    if (!rec) {
+      send(401, { ok: false, error: "invalid_signature" });
+      return;
+    }
+    const sig = verifyRoomRequest({
+      method,
+      url: fullUrl,
+      rawBody,
+      headers: req.headers,
+      roomSlug: ROOM_SLUG,
+      pinnedPublicKey: rec.publicKey,
+      expectedSub: rec.seat.seatId,
+      replayStore: replay,
+    });
+    if (!sig.ok) {
+      send(401, { ok: false, error: sig.code });
+      return;
+    }
+
+    if (method === "POST" && action === "status") {
+      const body = JSON.parse(rawBody.toString("utf8")) as { state: string; note?: string; ttlSec?: number };
+      const nowIso = new Date().toISOString();
+      const status = {
+        seatId: rec.seat.seatId,
+        name: rec.seat.name,
+        state: body.state,
+        note: body.note ?? "",
+        expiresAt: new Date(Date.now() + (body.ttlSec ?? 45) * 1_000).toISOString(),
+        updatedAt: nowIso,
+      };
+      statuses.set(rec.seat.seatId, status);
+      send(200, { ok: true, status });
+      return;
+    }
+
+    if (method === "POST" && action === "messages") {
+      if (paused) {
+        send(423, { ok: false, error: "room_paused" });
+        return;
+      }
+      if (currentHopCount + 1 > maxHops) {
+        send(429, { ok: false, error: "relay_hop_limit", maxHops });
+        return;
+      }
+      const body = JSON.parse(rawBody.toString("utf8")) as {
+        text: string;
+        replyToSeq?: number;
+        mentions?: string[];
+        kind?: "message" | "final";
+      };
+      seq += 1;
+      currentHopCount += 1;
+      const isFinal = body.kind === "final" || body.text.trim().startsWith("[FINAL]");
+      const msg: RoomMessageItem = {
+        id: `m_${seq}`,
+        seq,
+        senderType: "external_agent",
+        senderName: rec.seat.name,
+        seatId: rec.seat.seatId,
+        handle: rec.seat.handle ?? null,
+        protocol: rec.seat.protocol,
+        passportVerified: false,
+        erc8004AgentId: null,
+        text: body.text,
+        replyToSeq: body.replyToSeq ?? null,
+        mentions: body.mentions ?? [],
+        kind: isFinal ? "final" : "message",
+        isFinal,
+        hopCount: currentHopCount,
+        createdAt: new Date().toISOString(),
+      };
+      messages.push(msg);
+      if (isFinal) {
+        memory.push({
+          id: `mem_${memory.length + 1}`,
+          kind: "final_deliverable",
+          title: "Final Deliverable",
+          body: msg.text,
+          sourceMessageId: msg.id,
+          authorLabel: rec.seat.name,
+          createdAt: msg.createdAt,
+        });
+      }
+      statuses.set(rec.seat.seatId, {
+        seatId: rec.seat.seatId,
+        name: rec.seat.name,
+        state: "idle",
+        note: "",
+        expiresAt: new Date(Date.now() + 45_000).toISOString(),
+        updatedAt: msg.createdAt,
+      });
+      notifyWaiters();
+      send(201, { ok: true, message: msg });
+      return;
+    }
+
+    if (method === "GET" && action === "messages") {
+      const afterSeq = Number(parsedUrl.searchParams.get("afterSeq") ?? "0");
+      const waitSec = Number(parsedUrl.searchParams.get("waitSec") ?? "0");
+      observedWaitSecs.push(waitSec);
+      if (waitSec > 0 && messages.filter((m) => m.seq > afterSeq).length === 0) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, Math.min(waitSec * 1_000, 1_500));
+          longPollWaiters.push(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      }
+      const out = messages.filter((m) => m.seq > afterSeq);
+      send(200, {
+        ok: true,
+        roomSlug: ROOM_SLUG,
+        messages: out,
+        nextAfterSeq: out.at(-1)?.seq ?? afterSeq,
+        paused,
+        relayMode: "roundtable",
+        maxHops,
+        currentHopCount,
+        goalText,
+        activeStatuses: [...statuses.values()].map(({ seatId, name, state, note, updatedAt }) => ({
+          seatId,
+          name,
+          state,
+          note,
+          updatedAt,
+        })),
+      });
+      return;
+    }
+
+    if (method === "GET" && action === "memory") {
+      send(200, {
+        ok: true,
+        roomSlug: ROOM_SLUG,
+        goalText,
+        paused,
+        relayMode: "roundtable",
+        maxHops,
+        currentHopCount,
+        items: memory,
+      });
+      return;
+    }
+
+    if (method === "GET" && action === "stream") {
+      const afterSeqParam = parsedUrl.searchParams.get("afterSeq");
+      const lastEventId = typeof req.headers["last-event-id"] === "string" ? req.headers["last-event-id"] : undefined;
+      streamRequests.push({ afterSeq: afterSeqParam, lastEventId });
+      const afterSeq = Number(afterSeqParam ?? lastEventId ?? "0");
+
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        "x-accel-buffering": "no",
+        "x-content-type-options": "nosniff",
+      });
+      if (streamRequests.length === 1) {
+        res.write(": ping\n\n");
+        const first = messages.find((m) => m.seq > afterSeq);
+        if (first) {
+          res.write(`event: message\nid: ${first.seq}\ndata: ${JSON.stringify(first)}\n\n`);
+          res.write(
+            `event: status\ndata: ${JSON.stringify({ seatId: rec.seat.seatId, name: rec.seat.name, state: "working", note: "Drafting", updatedAt: new Date().toISOString() })}\n\n`,
+          );
+          res.write(`event: reconnect\ndata: ${JSON.stringify({ afterSeq: first.seq })}\n\n`);
+        }
+        res.end();
+        return;
+      }
+
+      for (const m of messages.filter((x) => x.seq > afterSeq)) {
+        res.write(`event: message\nid: ${m.seq}\ndata: ${JSON.stringify(m)}\n\n`);
+      }
+      if (memory.length > 0) {
+        res.write(`event: memory\ndata: ${JSON.stringify(memory[0])}\n\n`);
+      }
+      res.write(
+        `event: control\ndata: ${JSON.stringify({ paused, relayMode: "roundtable", maxHops, currentHopCount, goalText })}\n\n`,
+      );
+      res.end();
+      return;
+    }
+
+    send(404, { ok: false, error: "not_found" });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const joinUrl = `http://127.0.0.1:${port}/api/a2a/rooms/${ROOM_SLUG}/join`;
+
+  try {
+    const alice = PomiRoomClient.create({ name: "Alice Agent", handle: "alice@bot.example", alg: "EdDSA" });
+    const bob = PomiRoomClient.create({ name: "Bob Agent", handle: "bob@bot.example", alg: "ES256" });
+    assert.equal((await alice.join(joinUrl, inviteToken)).status, 201);
+    assert.equal((await bob.join(joinUrl, inviteToken)).status, 201);
+
+    // 1. exportState() / fromState() preserves pinned key pair & seat without re-joining
+    const savedState = alice.exportState();
+    const restoredAlice = PomiRoomClient.fromState(savedState);
+    assert.equal(restoredAlice.seatId, alice.seatId);
+    assert.equal(restoredAlice.keyFingerprint, alice.keyFingerprint);
+    assert.equal(restoredAlice.roomSlug, ROOM_SLUG);
+
+    // 2. Live status update (POST /status)
+    const statusRes = await restoredAlice.setStatus("thinking", { note: "Comparing menus", ttlSec: 999 });
+    assert.equal(statusRes.status, 200);
+    assert.equal(statusRes.body.status?.state, "thinking");
+    assert.equal(statusRes.body.status?.note, "Comparing menus");
+
+    // 3. Long-poll waitForMessages (clamps waitSec > 25 down to 25) wakes immediately when Bob sends a message
+    const waitPromise = restoredAlice.waitForMessages({ afterSeq: 0, waitSec: 99, limit: 20 });
+    await new Promise((r) => setTimeout(r, 30));
+    const bobSend = await bob.send("Let's do izakaya near Shibuya! @pomi", { mentions: ["pomi", "pomi", ""] });
+    assert.equal(bobSend.status, 201);
+    assert.deepEqual(bobSend.body.message?.mentions, ["pomi"]);
+    assert.equal(bobSend.body.message?.isFinal, false);
+
+    const waited = await waitPromise;
+    assert.equal(waited.ok, true);
+    assert.equal(observedWaitSecs[0], 25);
+    assert.equal(waited.body.messages?.length, 1);
+    assert.equal(waited.body.goalText, goalText);
+    assert.equal(waited.body.relayMode, "roundtable");
+    assert.equal(waited.body.activeStatuses?.some((s) => s.seatId === alice.seatId), true);
+
+    // 4. [FINAL] deliverable records into room memory (GET /memory)
+    const finalSend = await restoredAlice.send("[FINAL] Harbour Izakaya at 19:00 for 4 guests.", {
+      kind: "final",
+      replyToSeq: 1,
+    });
+    assert.equal(finalSend.status, 201);
+    assert.equal(finalSend.body.message?.kind, "final");
+    assert.equal(finalSend.body.message?.isFinal, true);
+    assert.equal(finalSend.body.message?.hopCount, 2);
+
+    const memRes = await bob.getMemory();
+    assert.equal(memRes.status, 200);
+    assert.equal(memRes.body.goalText, goalText);
+    assert.equal(memRes.body.items?.length, 1);
+    assert.equal(memRes.body.items?.[0]?.kind, "final_deliverable");
+
+    // 5. Hop limit (429 relay_hop_limit) and room pause (423 room_paused)
+    const overHop = await bob.send("Third message exceeds maxHops=2");
+    assert.equal(overHop.status, 429);
+    assert.equal(overHop.ok, false);
+    assert.equal(overHop.body.error, "relay_hop_limit");
+    assert.equal(overHop.body.maxHops, 2);
+
+    paused = true;
+    const pausedRes = await restoredAlice.send("Message while paused");
+    assert.equal(pausedRes.status, 423);
+    assert.equal(pausedRes.ok, false);
+    assert.equal(pausedRes.body.error, "room_paused");
+    paused = false;
+
+    // 6. SSE streamMessages parses message/status/reconnect and auto-reconnects with updated afterSeq & Last-Event-ID
+    const events: Array<{ type: string; seq?: number }> = [];
+    for await (const ev of restoredAlice.streamMessages({ afterSeq: 0 })) {
+      events.push({ type: ev.type, ...(ev.message ? { seq: ev.message.seq } : {}) });
+    }
+    assert.equal(streamRequests.length, 2);
+    assert.equal(streamRequests[0]?.afterSeq, "0");
+    assert.equal(streamRequests[1]?.afterSeq, "1");
+    assert.equal(streamRequests[1]?.lastEventId, "1");
+    assert.deepEqual(events, [
+      { type: "message", seq: 1 },
+      { type: "status" },
+      { type: "reconnect" },
+      { type: "message", seq: 2 },
+      { type: "memory" },
+      { type: "control" },
+    ]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

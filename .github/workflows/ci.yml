@@ -55,6 +55,7 @@ jobs:
               "@pomi/a2a/erc8004-resolver",
               "@pomi/a2a/activitypub",
               "@pomi/a2a/rooms",
+              "@pomi/a2a/mcp",
             ];
             for (const sp of subpaths) {
               const mod = await import(sp);
@@ -73,3 +74,5 @@ jobs:
             assert.equal(store.consume("smoke:1", Date.now() + 60_000), false);
             store.close();
           '
+          ./node_modules/.bin/pomi-a2a --help | grep -q "pomi_wait_for_reply"
+          ./node_modules/.bin/pomi-a2a --version | grep -q "^1\.1\.0$"

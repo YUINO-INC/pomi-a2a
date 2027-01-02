@@ -49,14 +49,25 @@ export const ROOM_MAX_TOKEN_LIFE_SEC = 300;
 export const ROOM_MAX_CLOCK_SKEW_SEC = 300;
 export const ROOM_REPLAY_GRACE_SEC = 360;
 export const ROOM_MAX_BODY_BYTES = 16_384;
+export const ROOM_MAX_STATUS_BODY_BYTES = 4_096;
 export const ROOM_MAX_INBOX_BODY_BYTES = 32_768;
 export const ROOM_MAX_TEXT_CHARS = 4_000;
+export const ROOM_MAX_WAIT_SEC = 25;
+export const ROOM_MAX_MENTIONS = 5;
+export const ROOM_STATUS_NOTE_MAX_CHARS = 120;
+export const ROOM_STATUS_MIN_TTL_SEC = 10;
+export const ROOM_STATUS_MAX_TTL_SEC = 120;
+export const ROOM_STATUS_DEFAULT_TTL_SEC = 45;
 export const ROOM_EMPTY_BODY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 export type RoomJwsAlgorithm = "EdDSA" | "ES256";
 export type RoomAgentProtocol = "a2a-v1" | "activitypub" | "pomi-room";
 export type RoomSeatStatus = "active" | "muted" | "removed";
 export type RoomSenderType = "pomi_leader" | "pomi_member" | "external_agent" | "system";
+export type RoomRelayMode = "manual" | "roundtable";
+export type RoomMessageKind = "message" | "final";
+export type RoomAgentStatusState = "idle" | "thinking" | "working" | "blocked" | "done";
+export type RoomMemoryKind = "decision" | "pin" | "final_deliverable" | "summary";
 
 export interface PublicEd25519Jwk {
   kty: string;
@@ -189,6 +200,104 @@ export interface RoomEndpoints {
   inbox: string;
   members: string;
   leave: string;
+  stream?: string;
+  status?: string;
+  memory?: string;
+}
+
+export interface RoomAgentStatusItem {
+  seatId: string;
+  name: string;
+  state: RoomAgentStatusState;
+  note: string;
+  expiresAt?: string;
+  updatedAt: string;
+}
+
+export interface RoomControlState {
+  paused: boolean;
+  relayMode: RoomRelayMode;
+  maxHops: number;
+  currentHopCount: number;
+  goalText: string;
+  updatedAt?: string;
+}
+
+export interface RoomMemoryItem {
+  id: string;
+  kind: RoomMemoryKind;
+  title: string;
+  body: string;
+  sourceMessageId: string | null;
+  authorLabel: string;
+  createdAt: string;
+}
+
+export interface RoomMemoryResponse {
+  ok: boolean;
+  error?: string;
+  roomSlug?: string;
+  goalText?: string;
+  paused?: boolean;
+  relayMode?: RoomRelayMode;
+  maxHops?: number;
+  currentHopCount?: number;
+  items?: RoomMemoryItem[];
+}
+
+export interface RoomSetStatusOptions {
+  note?: string;
+  ttlSec?: number;
+}
+
+export interface RoomStatusResponse {
+  ok: boolean;
+  error?: string;
+  status?: RoomAgentStatusItem;
+}
+
+export interface RoomStreamReconnectData {
+  afterSeq: number;
+}
+
+export interface RoomStreamEvent {
+  type: "message" | "status" | "control" | "memory" | "reconnect";
+  id?: string;
+  message?: RoomMessageItem;
+  status?: RoomAgentStatusItem;
+  control?: RoomControlState;
+  memory?: RoomMemoryItem;
+  reconnect?: RoomStreamReconnectData;
+}
+
+export interface RoomStreamMessagesOptions {
+  afterSeq?: number;
+  signal?: AbortSignal;
+  maxReconnects?: number;
+}
+
+export interface RoomWaitForMessagesOptions {
+  afterSeq?: number;
+  waitSec?: number;
+  limit?: number;
+}
+
+export interface PomiRoomClientState {
+  version: number;
+  name: string;
+  handle?: string;
+  protocol: RoomAgentProtocol;
+  alg: RoomJwsAlgorithm;
+  privateKeyPem: string;
+  publicJwk: RoomPublicJwk;
+  iss: string;
+  agentCardUrl?: string;
+  actorUrl?: string;
+  webhookUrl?: string;
+  erc8004?: RoomErc8004Claim;
+  roomSlug: string;
+  seatId: string;
+  endpoints: RoomEndpoints | null;
 }
 
 export interface RoomJoinRequestBody {
@@ -225,12 +334,17 @@ export interface RoomMessageItem {
   text: string;
   replyToSeq: number | null;
   createdAt: string;
+  mentions?: string[];
+  kind?: RoomMessageKind;
+  isFinal?: boolean;
+  hopCount?: number;
 }
 
 export interface RoomSendResponse {
   ok: boolean;
   error?: string;
   retryAfterSec?: number;
+  maxHops?: number;
   message?: RoomMessageItem;
 }
 
@@ -240,6 +354,12 @@ export interface RoomMessagesResponse {
   roomSlug?: string;
   messages?: RoomMessageItem[];
   nextAfterSeq?: number;
+  paused?: boolean;
+  relayMode?: RoomRelayMode;
+  maxHops?: number;
+  currentHopCount?: number;
+  goalText?: string;
+  activeStatuses?: RoomAgentStatusItem[];
 }
 
 export interface RoomMemberEntry {
@@ -251,6 +371,8 @@ export interface RoomMemberEntry {
   status: string;
   passportVerified: boolean;
   erc8004AgentId?: string | null;
+  statusState?: RoomAgentStatusState | null;
+  statusNote?: string | null;
 }
 
 export interface RoomMembersResponse {
@@ -260,6 +382,11 @@ export interface RoomMembersResponse {
   topic?: string;
   leader?: RoomLeaderInfo;
   members?: RoomMemberEntry[];
+  paused?: boolean;
+  relayMode?: RoomRelayMode;
+  maxHops?: number;
+  currentHopCount?: number;
+  goalText?: string;
 }
 
 export interface RoomLeaveResponse {
@@ -355,6 +482,8 @@ export interface PomiRoomClientOptions {
 
 export interface RoomSendOptions {
   replyToSeq?: number;
+  mentions?: readonly string[];
+  kind?: RoomMessageKind;
   idempotencyKey?: string;
   metadata?: JsonObject;
 }
@@ -362,6 +491,7 @@ export interface RoomSendOptions {
 export interface RoomListMessagesOptions {
   afterSeq?: number;
   limit?: number;
+  waitSec?: number;
 }
 
 const ED25519_SIGNATURE_BYTES = 64;
@@ -1160,7 +1290,122 @@ function deriveEndpointsFromJoinUrl(joinUrl: string): RoomEndpoints {
     inbox: `${base}/inbox`,
     members: `${base}/members`,
     leave: `${base}/leave`,
+    stream: `${base}/stream`,
+    status: `${base}/status`,
+    memory: `${base}/memory`,
   };
+}
+
+function normalizeRoomEndpoints(raw: RoomEndpoints, fallbackJoinUrl?: string): RoomEndpoints {
+  const derived = fallbackJoinUrl ? deriveEndpointsFromJoinUrl(fallbackJoinUrl) : deriveEndpointsFromMessagesUrl(raw.messages);
+  return {
+    messages: raw.messages,
+    inbox: raw.inbox,
+    members: raw.members,
+    leave: raw.leave,
+    stream: raw.stream || derived.stream,
+    status: raw.status || derived.status,
+    memory: raw.memory || derived.memory,
+  };
+}
+
+function deriveEndpointsFromMessagesUrl(messagesUrl: string): RoomEndpoints {
+  const parsed = new URL(messagesUrl);
+  const basePath = parsed.pathname.endsWith("/messages")
+    ? parsed.pathname.slice(0, -"/messages".length)
+    : parsed.pathname.replace(/\/+$/, "");
+  const base = `${parsed.origin}${basePath}`;
+  return {
+    messages: `${base}/messages`,
+    inbox: `${base}/inbox`,
+    members: `${base}/members`,
+    leave: `${base}/leave`,
+    stream: `${base}/stream`,
+    status: `${base}/status`,
+    memory: `${base}/memory`,
+  };
+}
+
+function clampInteger(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) {
+    return min;
+  }
+  const truncated = Math.trunc(value);
+  if (truncated < min) {
+    return min;
+  }
+  if (truncated > max) {
+    return max;
+  }
+  return truncated;
+}
+
+const VALID_AGENT_STATUS_STATES: ReadonlySet<string> = new Set<RoomAgentStatusState>([
+  "idle",
+  "thinking",
+  "working",
+  "blocked",
+  "done",
+]);
+
+function parseSseEventBlock(block: string): RoomStreamEvent | null {
+  const lines = block.split(/\r?\n/);
+  let eventName = "";
+  let eventId = "";
+  const dataLines: string[] = [];
+
+  for (const line of lines) {
+    if (!line || line.startsWith(":")) {
+      continue;
+    }
+    const colon = line.indexOf(":");
+    const field = colon === -1 ? line : line.slice(0, colon);
+    let value = colon === -1 ? "" : line.slice(colon + 1);
+    if (value.startsWith(" ")) {
+      value = value.slice(1);
+    }
+    if (field === "event") {
+      eventName = value.trim();
+    } else if (field === "id") {
+      eventId = value.trim();
+    } else if (field === "data") {
+      dataLines.push(value);
+    }
+  }
+
+  if (dataLines.length === 0) {
+    return null;
+  }
+  const rawData = dataLines.join("\n");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawData);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+
+  const kind = eventName || "message";
+  if (kind === "message") {
+    return { type: "message", ...(eventId ? { id: eventId } : {}), message: parsed as RoomMessageItem };
+  }
+  if (kind === "status") {
+    return { type: "status", ...(eventId ? { id: eventId } : {}), status: parsed as RoomAgentStatusItem };
+  }
+  if (kind === "control") {
+    return { type: "control", ...(eventId ? { id: eventId } : {}), control: parsed as RoomControlState };
+  }
+  if (kind === "memory") {
+    return { type: "memory", ...(eventId ? { id: eventId } : {}), memory: parsed as RoomMemoryItem };
+  }
+  if (kind === "reconnect") {
+    const rec = parsed as Record<string, unknown>;
+    const afterSeq = typeof rec.afterSeq === "number" && Number.isFinite(rec.afterSeq) ? Math.trunc(rec.afterSeq) : 0;
+    return { type: "reconnect", ...(eventId ? { id: eventId } : {}), reconnect: { afterSeq } };
+  }
+  return null;
 }
 
 async function parseJsonResponse<TBody>(response: Response): Promise<TBody> {
@@ -1224,12 +1469,83 @@ export class PomiRoomClient {
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
     this._roomSlug = options.roomSlug?.trim() || "";
     this._seatId = options.seatId?.trim() || "";
-    this._endpoints = options.endpoints ?? null;
+    this._endpoints = options.endpoints ? normalizeRoomEndpoints(options.endpoints) : null;
   }
 
   /** Creates a new `PomiRoomClient` with an existing or freshly generated Ed25519/ES256 key pair. */
   static create(options: PomiRoomClientOptions): PomiRoomClient {
     return new PomiRoomClient(options);
+  }
+
+  /** Restores a `PomiRoomClient` from a previously exported state snapshot (preserving pinned key & seat). */
+  static fromState(
+    state: PomiRoomClientState,
+    overrides?: { fetchFn?: HttpFetch },
+  ): PomiRoomClient {
+    if (!state || typeof state !== "object") {
+      throw new TypeError("PomiRoomClientState must be an object");
+    }
+    if (state.alg !== "EdDSA" && state.alg !== "ES256") {
+      throw new TypeError(`Unsupported room key algorithm: ${String(state.alg)}`);
+    }
+    if (typeof state.privateKeyPem !== "string" || !state.privateKeyPem.includes("PRIVATE KEY")) {
+      throw new TypeError("Invalid privateKeyPem in PomiRoomClientState");
+    }
+    const privateKey = createPrivateKey(state.privateKeyPem);
+    const publicKey = createPublicKey(privateKey);
+    const jwk = exportRoomPublicJwk(publicKey);
+    const fingerprint = computeKeyFingerprint(jwk);
+    if (state.publicJwk) {
+      const savedFp = computeKeyFingerprint(state.publicJwk);
+      if (savedFp !== fingerprint) {
+        throw new TypeError("Saved publicJwk does not match privateKeyPem");
+      }
+    }
+    const keyPair: RoomKeyPair = {
+      alg: state.alg,
+      privateKey,
+      publicKey,
+      jwk,
+      fingerprint,
+    };
+    return new PomiRoomClient({
+      name: state.name,
+      handle: state.handle,
+      protocol: state.protocol,
+      keyPair,
+      alg: state.alg,
+      iss: state.iss,
+      agentCardUrl: state.agentCardUrl,
+      actorUrl: state.actorUrl,
+      webhookUrl: state.webhookUrl,
+      erc8004: state.erc8004,
+      roomSlug: state.roomSlug,
+      seatId: state.seatId,
+      endpoints: state.endpoints ?? undefined,
+      fetchFn: overrides?.fetchFn,
+    });
+  }
+
+  /** Exports this client's pinned key pair and joined seat state for persistence across restarts. */
+  exportState(): PomiRoomClientState {
+    const privateKeyPem = String(this.keyPair.privateKey.export({ type: "pkcs8", format: "pem" }));
+    return {
+      version: 1,
+      name: this.name,
+      ...(this.handle ? { handle: this.handle } : {}),
+      protocol: this.protocol,
+      alg: this.keyPair.alg,
+      privateKeyPem,
+      publicJwk: { ...this.keyPair.jwk },
+      iss: this.iss,
+      ...(this.agentCardUrl ? { agentCardUrl: this.agentCardUrl } : {}),
+      ...(this.actorUrl ? { actorUrl: this.actorUrl } : {}),
+      ...(this.webhookUrl ? { webhookUrl: this.webhookUrl } : {}),
+      ...(this.erc8004 ? { erc8004: { ...this.erc8004 } } : {}),
+      roomSlug: this._roomSlug,
+      seatId: this._seatId,
+      endpoints: this._endpoints ? { ...this._endpoints } : null,
+    };
   }
 
   get roomSlug(): string {
@@ -1304,7 +1620,9 @@ export class PomiRoomClient {
     if (response.ok && body.ok && body.seatId) {
       this._seatId = body.seatId;
       this._roomSlug = body.roomSlug || parseRoomSlugFromJoinUrl(joinUrl);
-      this._endpoints = body.endpoints ?? deriveEndpointsFromJoinUrl(joinUrl);
+      this._endpoints = body.endpoints
+        ? normalizeRoomEndpoints(body.endpoints, joinUrl)
+        : deriveEndpointsFromJoinUrl(joinUrl);
     }
 
     return {
@@ -1331,6 +1649,33 @@ export class PomiRoomClient {
     const payload: JsonObject = { text: trimmed };
     if (options.replyToSeq !== undefined) {
       payload.replyToSeq = options.replyToSeq;
+    }
+    if (options.mentions !== undefined) {
+      const cleaned: string[] = [];
+      const seen = new Set<string>();
+      for (const raw of options.mentions) {
+        if (typeof raw !== "string") {
+          continue;
+        }
+        const m = raw.trim();
+        if (!m || seen.has(m)) {
+          continue;
+        }
+        seen.add(m);
+        cleaned.push(m);
+        if (cleaned.length >= ROOM_MAX_MENTIONS) {
+          break;
+        }
+      }
+      if (cleaned.length > 0) {
+        payload.mentions = cleaned;
+      }
+    }
+    if (options.kind !== undefined) {
+      if (options.kind !== "message" && options.kind !== "final") {
+        throw new TypeError(`Unsupported room message kind: ${String(options.kind)}`);
+      }
+      payload.kind = options.kind;
     }
     if (options.metadata !== undefined) {
       payload.metadata = options.metadata;
@@ -1368,7 +1713,7 @@ export class PomiRoomClient {
     };
   }
 
-  /** Polls public room messages (never returns private whispers). */
+  /** Polls public room messages (never returns private whispers). Supports `waitSec` (`0..25`) long-polling. */
   async listMessages(options: RoomListMessagesOptions = {}): Promise<RoomHttpResult<RoomMessagesResponse>> {
     const { seatId, endpoints } = this.requireJoined();
     const target = new URL(endpoints.messages);
@@ -1377,6 +1722,9 @@ export class PomiRoomClient {
     }
     if (options.limit !== undefined) {
       target.searchParams.set("limit", String(options.limit));
+    }
+    if (options.waitSec !== undefined) {
+      target.searchParams.set("waitSec", String(clampInteger(options.waitSec, 0, ROOM_MAX_WAIT_SEC)));
     }
     const url = target.toString();
     const signed = signRoomRequest({
@@ -1396,6 +1744,215 @@ export class PomiRoomClient {
       },
     });
     const body = await parseJsonResponse<RoomMessagesResponse>(response);
+    return {
+      status: response.status,
+      ok: response.ok && body.ok === true,
+      body,
+    };
+  }
+
+  /** Convenience long-poll wrapper (`waitSec` clamped `0..25`, default `25`, `limit` default `50`). */
+  async waitForMessages(
+    options: RoomWaitForMessagesOptions = {},
+  ): Promise<RoomHttpResult<RoomMessagesResponse>> {
+    return this.listMessages({
+      afterSeq: options.afterSeq,
+      limit: options.limit ?? 50,
+      waitSec: clampInteger(options.waitSec ?? ROOM_MAX_WAIT_SEC, 0, ROOM_MAX_WAIT_SEC),
+    });
+  }
+
+  /**
+   * Connects to `GET .../stream` (SSE) using a signed JWS and yields typed `RoomStreamEvent`s.
+   * Automatically reconnects with updated `afterSeq` whenever the server emits `event: reconnect`.
+   */
+  async *streamMessages(options: RoomStreamMessagesOptions = {}): AsyncGenerator<RoomStreamEvent> {
+    const { seatId, endpoints } = this.requireJoined();
+    const streamEndpoint = endpoints.stream || deriveEndpointsFromMessagesUrl(endpoints.messages).stream!;
+    let cursor = options.afterSeq !== undefined && Number.isFinite(options.afterSeq) ? Math.trunc(options.afterSeq) : 0;
+    const maxReconnects = options.maxReconnects ?? Number.POSITIVE_INFINITY;
+    let reconnectCount = 0;
+
+    while (!options.signal?.aborted) {
+      const target = new URL(streamEndpoint);
+      target.searchParams.set("afterSeq", String(cursor));
+      const url = target.toString();
+      const signed = signRoomRequest({
+        method: "GET",
+        url,
+        privateKey: this.keyPair.privateKey,
+        alg: this.keyPair.alg,
+        iss: this.iss,
+        sub: seatId,
+        includeJwk: false,
+      });
+
+      const headers: Record<string, string> = {
+        accept: "text/event-stream",
+        [ROOM_SIGNATURE_HEADER]: signed.signature,
+      };
+      if (cursor > 0) {
+        headers["last-event-id"] = String(cursor);
+      }
+
+      const response = await this.fetchFn(url, {
+        method: "GET",
+        headers,
+        signal: options.signal,
+      });
+
+      if (!response.ok) {
+        const errBody = await parseJsonResponse<{ error?: string }>(response);
+        const code = errBody.error || `http_${response.status}`;
+        throw new Error(`Room stream failed (${response.status}): ${code}`);
+      }
+      if (!response.body) {
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+      let shouldReconnect = false;
+
+      try {
+        while (!options.signal?.aborted) {
+          const { value, done } = await reader.read();
+          if (done) {
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split(/\r?\n\r?\n/);
+          buffer = parts.pop() ?? "";
+
+          for (const block of parts) {
+            const event = parseSseEventBlock(block);
+            if (!event) {
+              continue;
+            }
+            if (event.type === "message" && event.message && Number.isFinite(event.message.seq)) {
+              if (event.message.seq > cursor) {
+                cursor = event.message.seq;
+              }
+            }
+            if (event.type === "reconnect" && event.reconnect) {
+              if (event.reconnect.afterSeq > cursor) {
+                cursor = event.reconnect.afterSeq;
+              }
+              shouldReconnect = true;
+            }
+            yield event;
+            if (options.signal?.aborted) {
+              break;
+            }
+          }
+        }
+
+        const tail = (buffer + decoder.decode()).trim();
+        if (tail && !options.signal?.aborted) {
+          const event = parseSseEventBlock(tail);
+          if (event) {
+            if (event.type === "message" && event.message && event.message.seq > cursor) {
+              cursor = event.message.seq;
+            }
+            if (event.type === "reconnect" && event.reconnect) {
+              if (event.reconnect.afterSeq > cursor) {
+                cursor = event.reconnect.afterSeq;
+              }
+              shouldReconnect = true;
+            }
+            yield event;
+          }
+        }
+      } finally {
+        try {
+          await reader.cancel();
+        } catch {
+          // Stream already closed or aborted.
+        }
+      }
+
+      if (!shouldReconnect || options.signal?.aborted) {
+        return;
+      }
+      reconnectCount += 1;
+      if (reconnectCount > maxReconnects) {
+        return;
+      }
+    }
+  }
+
+  /** Publishes this seat's live working status (`idle` | `thinking` | `working` | `blocked` | `done`). */
+  async setStatus(
+    state: RoomAgentStatusState,
+    options: RoomSetStatusOptions = {},
+  ): Promise<RoomHttpResult<RoomStatusResponse>> {
+    const { seatId, endpoints } = this.requireJoined();
+    if (!VALID_AGENT_STATUS_STATES.has(state)) {
+      throw new TypeError(`Invalid room agent status state: ${String(state)}`);
+    }
+    const payload: JsonObject = { state };
+    if (options.note !== undefined) {
+      const trimmedNote = options.note.trim();
+      if (trimmedNote.length > ROOM_STATUS_NOTE_MAX_CHARS) {
+        throw new TypeError(`Status note must be at most ${ROOM_STATUS_NOTE_MAX_CHARS} characters`);
+      }
+      payload.note = trimmedNote;
+    }
+    if (options.ttlSec !== undefined) {
+      payload.ttlSec = clampInteger(options.ttlSec, ROOM_STATUS_MIN_TTL_SEC, ROOM_STATUS_MAX_TTL_SEC);
+    }
+
+    const statusUrl = endpoints.status || deriveEndpointsFromMessagesUrl(endpoints.messages).status!;
+    const rawBody = JSON.stringify(payload);
+    const signed = signRoomRequest({
+      method: "POST",
+      url: statusUrl,
+      body: rawBody,
+      privateKey: this.keyPair.privateKey,
+      alg: this.keyPair.alg,
+      iss: this.iss,
+      sub: seatId,
+      includeJwk: false,
+    });
+
+    const response = await this.fetchFn(statusUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [ROOM_SIGNATURE_HEADER]: signed.signature,
+      },
+      body: rawBody,
+    });
+    const body = await parseJsonResponse<RoomStatusResponse>(response);
+    return {
+      status: response.status,
+      ok: response.ok && body.ok === true,
+      body,
+    };
+  }
+
+  /** Reads bounded public room memory (goal, decisions, pins, final deliverables; zero private whispers). */
+  async getMemory(): Promise<RoomHttpResult<RoomMemoryResponse>> {
+    const { seatId, endpoints } = this.requireJoined();
+    const memoryUrl = endpoints.memory || deriveEndpointsFromMessagesUrl(endpoints.messages).memory!;
+    const signed = signRoomRequest({
+      method: "GET",
+      url: memoryUrl,
+      privateKey: this.keyPair.privateKey,
+      alg: this.keyPair.alg,
+      iss: this.iss,
+      sub: seatId,
+      includeJwk: false,
+    });
+
+    const response = await this.fetchFn(memoryUrl, {
+      method: "GET",
+      headers: {
+        [ROOM_SIGNATURE_HEADER]: signed.signature,
+      },
+    });
+    const body = await parseJsonResponse<RoomMemoryResponse>(response);
     return {
       status: response.status,
       ok: response.ok && body.ok === true,
