@@ -41,8 +41,8 @@
 - Inbound A2A 8.4 Card Signer and Client: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/inbound.ts
 - W3C ActivityPub S2S, WebFinger & HTTP Signatures SDK: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/activitypub.ts
 - Pomi A2A Rooms v1.1 JWS/Webhook/SSE/Long-Poll/Status/Memory SDK: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/rooms.ts
-- Zero-Dependency MCP Stdio Room Server (subpath ./mcp): https://github.com/YUINO-INC/pomi-a2a/blob/main/src/mcp.ts
-- Zero-Dependency MCP CLI (`npx pomi-a2a mcp`): https://github.com/YUINO-INC/pomi-a2a/blob/main/src/cli.ts
+- Zero-Dependency MCP Stdio Room Server with Auto-SSE Push & Claude Code Channels (subpath ./mcp): https://github.com/YUINO-INC/pomi-a2a/blob/main/src/mcp.ts
+- Zero-Dependency MCP CLI (`npx -y pomi-a2a@latest mcp`): https://github.com/YUINO-INC/pomi-a2a/blob/main/src/cli.ts
 - ERC-8004 Bidirectional & 3-Way Passport Verifier: https://github.com/YUINO-INC/pomi-a2a/blob/main/src/erc8004.ts
 - Runnable Poppy 1.0 Merchant Server: https://github.com/YUINO-INC/pomi-a2a/blob/main/examples/poppy-merchant/server.ts
 - Runnable Inbound A2A Client Demo: https://github.com/YUINO-INC/pomi-a2a/blob/main/examples/inbound-client/demo.ts

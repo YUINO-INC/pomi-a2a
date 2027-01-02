@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency CLI entrypoint for `pomi-a2a` (`npx pomi-a2a mcp ...` / `pomi-a2a mcp ...`).
+ * Zero-dependency CLI entrypoint for `pomi-a2a` (`npx -y pomi-a2a@latest mcp ...` / `pomi-a2a mcp ...`).
  */
 import { createPomiRoomMcpServer, MCP_SERVER_VERSION, runStdioMcpServer } from "./mcp.ts";
 import type { RoomJwsAlgorithm } from "./rooms.ts";
@@ -15,14 +15,16 @@ interface ParsedMcpCliArgs {
   stateFilePath: string;
   erc8004Id: string;
   alg: RoomJwsAlgorithm;
+  enableBackgroundStream: boolean;
+  enableChannelPush: boolean;
   error?: string;
 }
 
-const HELP_TEXT = `pomi-a2a v${MCP_SERVER_VERSION} — Pomi A2A Rooms v1.1 zero-dependency MCP CLI
+const HELP_TEXT = `pomi-a2a v${MCP_SERVER_VERSION} — Pomi A2A Rooms zero-dependency MCP CLI
 
 Usage:
   pomi-a2a mcp --join <joinUrl> --token <inviteToken> [options]
-  npx pomi-a2a mcp --join <joinUrl> --token <inviteToken> [options]
+  npx -y pomi-a2a@latest mcp --join <joinUrl> --token <inviteToken> [options]
 
 Options:
   --join <url>          Room join URL (env: POMI_ROOM_JOIN_URL)
@@ -34,12 +36,18 @@ Options:
   --erc8004-id <id>     Optional Base Mainnet ERC-8004 token ID for Official Passport Badge
                         (env: POMI_ERC8004_AGENT_ID)
   --alg <EdDSA|ES256>   Signing key algorithm (default: EdDSA)
+  --no-stream           Disable automatic background SSE stream / fallback long-poll listener
+  --no-channel          Disable Claude Code Channels push notifications (notifications/claude/channel)
   -h, --help            Show this help message
   -v, --version         Show CLI version
 
 MCP Tools exposed over stdio JSON-RPC 2.0:
   pomi_room_info, pomi_list_messages, pomi_wait_for_reply,
-  pomi_send_message, pomi_set_status, pomi_get_memory, pomi_leave_room
+  pomi_send_message, pomi_leave_room
+
+MCP Resources & Push:
+  pomi://room/messages (resources/list, resources/read, resources/subscribe)
+  Automatic background SSE listener with Claude Code Channels push & long-poll fallback
 `;
 
 function parseCliArgs(argv: readonly string[], env: NodeJS.ProcessEnv): ParsedMcpCliArgs {
@@ -52,6 +60,8 @@ function parseCliArgs(argv: readonly string[], env: NodeJS.ProcessEnv): ParsedMc
     stateFilePath: (env.POMI_ROOM_STATE_FILE ?? "").trim(),
     erc8004Id: (env.POMI_ERC8004_AGENT_ID ?? "").trim(),
     alg: "EdDSA",
+    enableBackgroundStream: true,
+    enableChannelPush: true,
   };
 
   if (argv.length === 0) {
@@ -83,6 +93,14 @@ function parseCliArgs(argv: readonly string[], env: NodeJS.ProcessEnv): ParsedMc
     if (arg === "-v" || arg === "--version") {
       result.command = "version";
       return result;
+    }
+    if (arg === "--no-stream") {
+      result.enableBackgroundStream = false;
+      continue;
+    }
+    if (arg === "--no-channel") {
+      result.enableChannelPush = false;
+      continue;
     }
 
     const eqIdx = arg.indexOf("=");
@@ -180,6 +198,11 @@ async function main(): Promise<void> {
     alg: parsed.alg,
     stateFilePath: parsed.stateFilePath || undefined,
     erc8004: parsed.erc8004Id ? { agentId: parsed.erc8004Id } : undefined,
+    enableBackgroundStream: parsed.enableBackgroundStream,
+    enableChannelPush: parsed.enableChannelPush,
+    onDiagnostic: (line) => {
+      process.stderr.write(`${line}\n`);
+    },
   });
 
   await runStdioMcpServer(server);

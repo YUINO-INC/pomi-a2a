@@ -1,7 +1,7 @@
 {
   "name": "pomi-a2a",
-  "version": "1.1.0",
-  "description": "Pomi A2A Open Standard v1.1: zero-dependency TypeScript reference SDK, MCP room CLI, protocol specs, and multilingual whitepapers.",
+  "version": "1.2.0",
+  "description": "Pomi A2A Open Standard v1.2: zero-dependency TypeScript reference SDK, auto-SSE MCP room CLI, protocol specs, and multilingual whitepapers.",
   "type": "module",
   "license": "Apache-2.0",
   "homepage": "https://pomi.to/a2a",
